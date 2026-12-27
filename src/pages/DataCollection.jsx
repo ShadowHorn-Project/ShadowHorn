@@ -1,10 +1,7 @@
 import React, { useState, useEffect, useContext } from "react";
 import { useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
-import loaderVideoDark from "../assets/Video.mp4";
-import loaderVideoLight from "../assets/WhiteTheme.mp4";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
 
@@ -26,14 +23,13 @@ const platforms = [
 const DataCollection = () => {
   const [tab, setTab] = useState("complete");
   const [formData, setFormData] = useState({ username: "", email: "", domain: "", fullname: "", keyword: "" });
-  const [selectedPlatforms, setSelectedPlatforms] = useState(Object.fromEntries(platforms.map(p => [p, false])));
+  const [selectedPlatforms, setSelectedPlatforms] = useState(Object.fromEntries(platforms.map((p) => [p, false])));
   const [submittedData, setSubmittedData] = useState([]);
   const [outputs, setOutputs] = useState(Array(platforms.length).fill("Waiting..."));
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("success");
   const [isProcessing, setIsProcessing] = useState(false);
   const [feedCollapsed, setFeedCollapsed] = useState(false);
-  const [showPopup, setShowPopup] = useState(false);
   const [waitModal, setWaitModal] = useState({ show: false, platform: "", seconds: 0 });
   const [countdown, setCountdown] = useState(0);
   const [progressPercent, setProgressPercent] = useState(0);
@@ -47,20 +43,19 @@ const DataCollection = () => {
   const [emailIntelResult, setEmailIntelResult] = useState(null);
   const [domainReconResult, setDomainReconResult] = useState(null);
   const [hunterCategory, setHunterCategory] = useState("All");
+  const navigate = useNavigate();
 
-  // Input change
-  const handleChange = e => setFormData({ ...formData, [e.target.name]: e.target.value });
+  const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
+  const togglePlatform = (platform) => setSelectedPlatforms({ ...selectedPlatforms, [platform]: !selectedPlatforms[platform] });
 
-  // Platform toggle
-  const togglePlatform = platform => setSelectedPlatforms({ ...selectedPlatforms, [platform]: !selectedPlatforms[platform] });
-
-  // Save form data
-  const handleSubmit = e => {
+  const handleSubmit = (e) => {
     e.preventDefault();
-
-    const selected = tab === "complete"
-      ? [...platforms]
-      : Object.entries(selectedPlatforms).filter(([_, v]) => v).map(([k]) => k);
+    const selected =
+      tab === "complete"
+        ? [...platforms]
+        : Object.entries(selectedPlatforms)
+            .filter(([, v]) => v)
+            .map(([k]) => k);
 
     if (selected.length === 0) {
       setMessage("Please select at least one platform.");
@@ -68,48 +63,43 @@ const DataCollection = () => {
       return;
     }
 
-    const filteredData = Object.fromEntries(Object.entries(formData).filter(([_, v]) => v.trim() !== ""));
+    const filteredData = Object.fromEntries(Object.entries(formData).filter(([, v]) => v.trim() !== ""));
     if (Object.keys(filteredData).length === 0) {
       setMessage("Please enter at least one field.");
       setMessageType("error");
       return;
     }
 
-    // Always save without prompting; overwrite prompt will be shown when starting processing
     performSave(filteredData, selected);
   };
 
   const performSave = (filteredData, selected) => {
     setSubmittedData([{ ...filteredData, platforms: selected }]);
-    // Persist last identifier (username preferred, then email, then fullname)
     try {
       const ident = filteredData.username || filteredData.email || filteredData.domain || filteredData.fullname || "";
       if (ident) {
         localStorage.setItem("last_identifier", ident);
-        // store collected_profiles as object mapping ident->timestamp
         const raw = localStorage.getItem("collected_profiles");
-        const map = raw ? JSON.parse(raw) : {};
-        const ts = Date.now();
-        map[ident] = ts;
+        const parsed = raw ? JSON.parse(raw) : {};
+        const map = Array.isArray(parsed) ? Object.fromEntries(parsed.map((k) => [k, Date.now()])) : parsed;
+        map[ident] = Date.now();
         localStorage.setItem("collected_profiles", JSON.stringify(map));
-        // mark saved in this session so immediate processing won't prompt overwrite
         setSavedThisSession(true);
         setLastSavedIdent(ident);
       }
-    } catch (err) {
+    } catch {
       // ignore storage errors
     }
     setFormData({ username: "", email: "", domain: "", fullname: "", keyword: "" });
-    setSelectedPlatforms(Object.fromEntries(platforms.map(p => [p, false])));
-    setMessage("Data saved successfully!");
+    setSelectedPlatforms(Object.fromEntries(platforms.map((p) => [p, false])));
+    setMessage("Target queued. Click Start Processing to run collection.");
     setMessageType("success");
     setOutputs(Array(platforms.length).fill("Waiting..."));
   };
 
-  // Countdown for rate-limit
   useEffect(() => {
     if (countdown <= 0) return;
-    const timer = setInterval(() => setCountdown(prev => prev - 1), 1000);
+    const timer = setInterval(() => setCountdown((prev) => prev - 1), 1000);
     return () => clearInterval(timer);
   }, [countdown]);
 
@@ -118,56 +108,41 @@ const DataCollection = () => {
     setCountdown(seconds);
   };
 
-  // Process data per platform
   const handleProcessing = async () => {
     if (submittedData.length === 0) {
-      setMessage("No data to process. Please save some entries first.");
+      setMessage("No queued target. Save at least one target field first.");
       setMessageType("error");
       return;
     }
-
     const data = submittedData[0];
-    const ident = data.username || data.email || data.fullname || "";
+    const ident = data.username || data.email || data.domain || data.fullname || "";
     try {
       const raw = localStorage.getItem("collected_profiles");
-      const list = raw ? JSON.parse(raw) : [];
-      if (ident && list.includes(ident)) {
+      const parsed = raw ? JSON.parse(raw) : {};
+      const exists = Array.isArray(parsed)
+        ? parsed.includes(ident)
+        : ident && Object.prototype.hasOwnProperty.call(parsed, ident);
+      if (exists && !(savedThisSession && lastSavedIdent === ident)) {
         setOverwriteModal({ show: true, identifier: ident, pendingAction: "process", data });
         return;
       }
-    } catch (err) {
+    } catch {
       // ignore
     }
-
     startProcessingActual();
   };
 
   const startProcessingActual = async () => {
     const data = submittedData[0];
-    if (!data.platforms || data.platforms.length === 0) {
+    if (!data?.platforms || data.platforms.length === 0) {
       setMessage("No platforms selected.");
       setMessageType("error");
       return;
     }
-    // check for previous collection in storage, but don't prompt if it was just saved in this session
-    const ident = data.username || data.email || data.fullname || "";
-    try {
-      const raw = localStorage.getItem("collected_profiles");
-      const map = raw ? JSON.parse(raw) : {};
-      const exists = ident && map && Object.prototype.hasOwnProperty.call(map, ident);
-      if (exists && !(savedThisSession && lastSavedIdent === ident)) {
-        setOverwriteModal({ show: true, identifier: ident, pendingAction: "process", data });
-        return;
-      }
-    } catch (err) {
-      // ignore
-    }
 
     setIsProcessing(true);
-    setShowPopup(true);
     setMessage("Collection started...");
     setMessageType("success");
-
     setProgressPercent(0);
     setCurrentPlatform("");
 
@@ -191,7 +166,6 @@ const DataCollection = () => {
         });
         const result = await res.json();
 
-        // Rate-limit
         if (result.results?.[platform]?.wait_seconds > 0) {
           newOutputs[i] = `${platform} delayed due to rate limit`;
           setOutputs([...newOutputs]);
@@ -199,12 +173,11 @@ const DataCollection = () => {
           continue;
         }
 
-        // Empty or error
         const platformData = result.results?.[platform];
         if (!platformData || Object.keys(platformData).length === 0) {
           newOutputs[i] = `${platform}: No data`;
         } else {
-          newOutputs[i] = `${platform}: ${JSON.stringify(platformData, null, 2)}`;
+          newOutputs[i] = JSON.stringify(platformData, null, 2);
           if (platform === "Username Hunter" && !platformData.error) {
             setHunterResult(platformData);
             setHunterCategory("All");
@@ -217,26 +190,24 @@ const DataCollection = () => {
           }
         }
         setOutputs([...newOutputs]);
-      } catch (err) {
+      } catch {
         newOutputs[i] = `${platform}: Error connecting to backend`;
         setOutputs([...newOutputs]);
       }
-      // update progress after each platform attempt
       setProgressPercent(Math.round(((i + 1) / platforms.length) * 100));
     }
 
-    setMessage("Collection completed!");
+    setMessage("Collection completed.");
     setMessageType("success");
     setSubmittedData([]);
     setIsProcessing(false);
-    setShowPopup(false);
     setProgressPercent(100);
     setCurrentPlatform("");
   };
 
   const continueAfterWait = () => {
     setWaitModal({ show: false, platform: "", seconds: 0 });
-    handleProcessing();
+    startProcessingActual();
   };
 
   const cancelProcessing = () => {
@@ -244,509 +215,450 @@ const DataCollection = () => {
     setMessage("Processing cancelled by user.");
     setMessageType("error");
     setIsProcessing(false);
-    setShowPopup(false);
   };
 
-  const navigate = useNavigate();
+  const borderCls = isDark ? "border-[#20222b]" : "border-zinc-200";
+  const divideCls = isDark ? "divide-[#20222b]" : "divide-zinc-200";
+  const mutedCls = isDark ? "text-zinc-400" : "text-zinc-500";
+  const inputCls = isDark
+    ? "bg-[#16181f] border-[#262934] text-zinc-100 placeholder-zinc-500 focus:border-zinc-500"
+    : "bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400 focus:border-zinc-500";
+  const primaryBtnCls = isDark
+    ? "bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-40"
+    : "bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-40";
+  const secondaryBtnCls = isDark
+    ? "bg-[#111217] border-[#262934] text-zinc-300 hover:bg-[#1b1e27] disabled:opacity-40"
+    : "bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40";
+  const innerCardCls = isDark ? "bg-[#0e1015] border-[#20222b]" : "bg-zinc-50 border-zinc-200";
 
   return (
     <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
+
       <div className="flex-1 flex flex-col px-6 py-4 overflow-auto relative min-h-0">
         <Topbar />
 
-        <div className="mb-5">
-          <h1 className="text-xl font-semibold tracking-tight">Collection</h1>
-          <p className={`text-[13px] mt-0.5 ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-            Batch-collect multi-platform profile data into MongoDB for AI correlation and reporting.
-          </p>
-        </div>
-
-        {/* Clean Underline Tabs */}
-        <div className={`flex gap-6 mb-5 border-b ${isDark ? "border-[#20222b]" : "border-zinc-200"}`}>
-          {["complete", "selective"].map(t => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`pb-2.5 text-[13px] font-medium border-b-2 transition cursor-pointer -mb-px ${
-                tab === t
-                  ? isDark ? "border-zinc-100 text-zinc-100" : "border-zinc-900 text-zinc-900"
-                  : isDark ? "border-transparent text-zinc-400 hover:text-zinc-200" : "border-transparent text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              {t === "complete" ? "Complete Profiling" : "Selective Profiling"}
-            </button>
-          ))}
-        </div>
-
-        {/* Feed Panel */}
-        <div
-          className={`glass-card backdrop-blur-xl rounded-2xl p-6 mb-6 border ${
-            isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"
-          }`}
-        >
-          <div className="flex justify-between items-center mb-4">
-            <h2
-              className={`text-2xl font-bold ${
-                isDark ? "text-white" : "text-gray-900"
-              }`}
-            >
-              Data Feed
-            </h2>
-            <button
-              type="button"
-              onClick={() => setFeedCollapsed(!feedCollapsed)}
-              className={`text-sm transition ${
-                isDark
-                  ? "text-gray-400 hover:text-white"
-                  : "text-gray-500 hover:text-gray-800"
-              }`}
-            >
-              {feedCollapsed ? "Expand ▼" : "Collapse ▲"}
-            </button>
+        <div className="max-w-[1360px] w-full mx-auto space-y-5 pb-8 flex-1 flex flex-col">
+          {/* Header */}
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h1 className="text-xl font-semibold tracking-tight">Collection</h1>
+              <p className={`text-[13px] mt-0.5 ${mutedCls}`}>
+                Batch-collect multi-platform OSINT records into MongoDB for AI correlation and reporting.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => navigate("/profiler")}
+                className={`h-8 px-3 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}
+              >
+                Unified Profiler &rarr;
+              </button>
+              <button
+                onClick={() => navigate("/datacorrelation")}
+                className={`h-8 px-3 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}
+              >
+                Correlation &rarr;
+              </button>
+            </div>
           </div>
 
-          {!feedCollapsed && (
-            <form className="space-y-4" onSubmit={handleSubmit}>
-              {tab === "selective" && (
-                <div className="flex flex-wrap gap-4 mb-2">
-                  {platforms.map(p => (
-                    <label key={p} className="flex items-center gap-2 cursor-pointer">
-                      <span
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                          selectedPlatforms[p]
-                            ? isDark
-                              ? "bg-gray-800 border-purple-500 border-purple-500"
-                              : "bg-purple-100 border-purple-500"
-                            : isDark
-                            ? "border-gray-500"
-                            : "border-gray-400"
-                        }`}
-                        onClick={() => togglePlatform(p)}
-                      >
-                        {selectedPlatforms[p] && (
-                          <span
-                            className={`w-3 h-3 rounded-full ${
-                              isDark ? "bg-purple-500" : "bg-purple-500"
-                            }`}
-                          />
-                        )}
-                      </span>
-                      <span className={isDark ? "text-gray-300" : "text-gray-800"}>{p}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
+          {/* Underline Mode Tabs */}
+          <div className={`flex gap-6 border-b ${borderCls}`}>
+            {[
+              { id: "complete", label: "Complete Profiling (All 12 Sources)" },
+              { id: "selective", label: "Selective Sources" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`pb-2.5 text-[13px] font-medium border-b-2 transition cursor-pointer -mb-px ${
+                  tab === t.id
+                    ? isDark
+                      ? "border-zinc-100 text-zinc-100"
+                      : "border-zinc-900 text-zinc-900"
+                    : `border-transparent ${mutedCls}`
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-              {["username", "email", "domain", "fullname", "keyword"].map(field => (
-                <div key={field}>
-                  <label
-                    className={`block text-sm capitalize mb-1 ${
-                      isDark ? "text-gray-300" : "text-gray-800"
-                    }`}
-                  >
-                    {field === "domain" ? "Domain / IP" : field}
-                    {field === "username" && (
-                      <span className="text-gray-500 text-xs ml-2 font-normal">
-                        (single or query: github=user1;snapchat=user2;twitter=user3)
-                      </span>
-                    )}
-                    {field === "domain" && (
-                      <span className="text-gray-500 text-xs ml-2 font-normal">
-                        (for keyless DNS, crt.sh subdomains, RDAP, Shodan InternetDB &amp; TLS recon)
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    type="text"
-                    name={field}
-                    placeholder={
-                      field === "username"
-                        ? "Enter username or query (e.g., github=user1;snapchat=user2)"
-                        : field === "domain"
-                        ? "Enter domain, URL, or public IP (e.g., example.com)"
-                        : `Enter ${field}`
-                    }
-                    value={formData[field]}
-                    onChange={handleChange}
-                    className={`w-full px-4 py-3 rounded-lg focus:outline-none focus:ring-2 transition border ${
-                      isDark
-                        ? "bg-black/30 border-gray-600 text-white focus:ring-gray-500"
-                        : "bg-white border-gray-300 text-gray-900 focus:ring-blue-400"
-                    }`}
-                  />
-                  {field === "username" && (
-                    <p className={`text-xs mt-1 ${isDark ? "text-gray-500" : "text-gray-500"}`}>
-                      Use query syntax for different usernames per platform: <code className={`px-1 rounded ${isDark ? "bg-gray-800" : "bg-gray-100 text-gray-700"}`}>generic=main;github=ghuser;snapchat=scuser</code>
-                    </p>
-                  )}
-                </div>
-              ))}
-
-              {message && (
-                <p className={`text-sm text-center ${messageType === "success" ? "text-green-400" : "text-red-400"}`}>{message}</p>
-              )}
-
-              <div className="flex gap-4 mt-2">
-                <button
-                  type="submit"
-                  className={`flex-1 py-3 rounded-lg font-semibold shadow-md transition transform hover:-translate-y-0.5 ${
-                    isDark
-                      ? "bg-gray-800 hover:bg-gray-700 text-white"
-                      : "bg-blue-600 hover:bg-blue-500 text-white"
-                  }`}
-                >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  onClick={handleProcessing}
-                  disabled={isProcessing}
-                  className={`flex-1 py-3 rounded-lg font-semibold shadow-md transition transform hover:-translate-y-0.5 ${
-                    isProcessing
-                      ? isDark
-                        ? "bg-gray-700 cursor-not-allowed text-gray-300"
-                        : "bg-gray-200 cursor-not-allowed text-gray-500"
-                      : isDark
-                      ? "bg-gray-800 hover:bg-gray-700 text-white"
-                      : "bg-emerald-600 hover:bg-emerald-500 text-white"
-                  }`}
-                >
-                  {isProcessing ? "Processing..." : "Start Processing"}
-                </button>
+          {/* Target Feed Form */}
+          <div className="app-surface rounded-lg overflow-hidden">
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${borderCls}`}>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[13px] font-semibold">Target Parameters</h2>
+                {submittedData.length > 0 && (
+                  <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                    Queued ({submittedData[0].platforms?.length || 0} sources)
+                  </span>
+                )}
               </div>
-            </form>
-          )}
-        </div>
+              <button
+                type="button"
+                onClick={() => setFeedCollapsed(!feedCollapsed)}
+                className={`text-[12px] cursor-pointer hover:underline ${mutedCls}`}
+              >
+                {feedCollapsed ? "Expand" : "Collapse"}
+              </button>
+            </div>
 
-        {/* Structured Recon Highlights (Username Hunter + Email Intel + Domain Recon) */}
-        {(hunterResult || emailIntelResult || domainReconResult) && (
-          <div className="space-y-4 mb-6">
-            {hunterResult && (
-              <div className={`glass-card backdrop-blur-xl rounded-2xl p-5 border ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"}`}>
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                  <div>
-                    <h3 className="text-lg font-bold">
-                      Username Hunter &mdash; <span className="text-blue-400">@{hunterResult.username}</span>
-                    </h3>
-                    <p className={`text-xs ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                      Found <strong>{hunterResult.total_found}</strong> / {hunterResult.total_checked} platforms ({hunterResult.high_confidence_found} high-confidence) in {hunterResult.elapsed_seconds}s
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {["All", ...Object.keys(hunterResult.categories_breakdown || {})].map((cat) => (
-                      <button
-                        key={cat}
-                        onClick={() => setHunterCategory(cat)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-medium transition ${
-                          hunterCategory === cat
-                            ? "bg-blue-600 text-white"
-                            : isDark
-                            ? "bg-gray-800 text-gray-300 hover:bg-gray-700"
-                            : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-                        }`}
-                      >
-                        {cat}{cat !== "All" ? ` (${hunterResult.categories_breakdown[cat]})` : ""}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {(hunterResult.pivots?.emails?.length > 0 || hunterResult.pivots?.websites?.length > 0) && (
-                  <div className={`text-xs p-3 rounded-xl mb-4 flex flex-wrap gap-3 ${isDark ? "bg-black/30 border border-white/5" : "bg-blue-50 border border-blue-100"}`}>
-                    {hunterResult.pivots?.emails?.length > 0 && (
-                      <span><strong>Emails mined:</strong> {hunterResult.pivots.emails.join(", ")}</span>
-                    )}
-                    {hunterResult.pivots?.locations?.length > 0 && (
-                      <span><strong>Locations:</strong> {hunterResult.pivots.locations.join(", ")}</span>
-                    )}
+            {!feedCollapsed && (
+              <form className="p-4 space-y-4" onSubmit={handleSubmit}>
+                {tab === "selective" && (
+                  <div className="space-y-2">
+                    <div className={`text-[11px] font-medium ${mutedCls}`}>Select Collectors</div>
+                    <div className="flex flex-wrap gap-2">
+                      {platforms.map((p) => {
+                        const active = !!selectedPlatforms[p];
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => togglePlatform(p)}
+                            className={`h-7 px-2.5 rounded-md border text-[12px] transition cursor-pointer ${
+                              active
+                                ? isDark
+                                  ? "bg-zinc-100 text-zinc-950 border-zinc-100 font-medium"
+                                  : "bg-zinc-900 text-white border-zinc-900 font-medium"
+                                : secondaryBtnCls
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-80 overflow-auto pr-1">
-                  {(hunterResult.found_profiles || [])
-                    .filter((p) => hunterCategory === "All" || p.category === hunterCategory)
-                    .map((p) => (
-                      <a
-                        key={`${p.site}-${p.url}`}
-                        href={p.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`block p-3 rounded-xl border transition hover:border-blue-400 ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="font-semibold text-sm truncate">{p.site}</span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${p.verification === "json_api" ? "bg-emerald-500/20 text-emerald-300" : "bg-blue-500/20 text-blue-300"}`}>
-                              {p.verification === "json_api" ? "API" : "META"}
-                            </span>
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] ${isDark ? "bg-gray-800 text-gray-300" : "bg-gray-200 text-gray-700"}`}>
-                              {p.category}
-                            </span>
-                          </div>
-                        </div>
-                        {p.metadata?.display_name && (
-                          <p className={`text-xs font-medium truncate ${isDark ? "text-gray-200" : "text-gray-800"}`}>{p.metadata.display_name}</p>
-                        )}
-                        {p.metadata?.bio && (
-                          <p className={`text-xs line-clamp-2 mt-0.5 ${isDark ? "text-gray-400" : "text-gray-600"}`}>{p.metadata.bio}</p>
-                        )}
-                        <p className="text-[11px] text-blue-400 truncate mt-1">{p.url}</p>
-                      </a>
-                    ))}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {[
+                    {
+                      name: "username",
+                      label: "Username",
+                      placeholder: "handle or per-site query: github=user1;reddit=user2",
+                      hint: "Optional per-platform syntax: generic=main;github=ghuser;snapchat=scuser",
+                    },
+                    {
+                      name: "email",
+                      label: "Email Address",
+                      placeholder: "target@domain.com",
+                    },
+                    {
+                      name: "domain",
+                      label: "Domain / IP",
+                      placeholder: "example.com or 1.1.1.1",
+                    },
+                    {
+                      name: "fullname",
+                      label: "Full Name",
+                      placeholder: "Optional full name",
+                    },
+                    {
+                      name: "keyword",
+                      label: "Keyword",
+                      placeholder: "Optional search keyword",
+                    },
+                  ].map((field) => (
+                    <div key={field.name} className={field.name === "username" ? "md:col-span-2" : ""}>
+                      <label className={`block text-[12px] font-medium mb-1 ${mutedCls}`}>{field.label}</label>
+                      <input
+                        type="text"
+                        name={field.name}
+                        placeholder={field.placeholder}
+                        value={formData[field.name]}
+                        onChange={handleChange}
+                        className={`w-full h-9 px-3 rounded-md border text-[13px] font-mono focus:outline-none ${inputCls}`}
+                      />
+                      {field.hint && <p className={`text-[11px] mt-1 ${mutedCls}`}>{field.hint}</p>}
+                    </div>
+                  ))}
                 </div>
-              </div>
-            )}
 
-            {emailIntelResult && (
-              <div className={`glass-card backdrop-blur-xl rounded-2xl p-5 border ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"}`}>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div>
-                    <h3 className="text-lg font-bold">
-                      Email Intelligence &mdash; <span className="text-blue-400">{emailIntelResult.email}</span>
-                    </h3>
-                    <p className={`text-xs ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                      Provider: <strong>{emailIntelResult.dns_security?.mail_provider || emailIntelResult.domain_info?.provider}</strong> &bull;
-                      SPF: {emailIntelResult.dns_security?.has_spf ? "Yes" : "No"} &bull;
-                      DMARC: {emailIntelResult.dns_security?.dmarc_policy || "None"} &bull;
-                      Breaches: <strong>{emailIntelResult.breaches?.breach_count || 0}</strong> &bull;
-                      Stealers: <strong>{emailIntelResult.hudsonrock?.stealers_count || 0}</strong>
-                    </p>
+                {message && (
+                  <div
+                    className={`px-3.5 py-2 rounded-md border text-[12px] ${
+                      messageType === "success"
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                        : "border-red-500/30 bg-red-500/10 text-red-400"
+                    }`}
+                  >
+                    {message}
                   </div>
-                  <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-                    emailIntelResult.risk_level === "CRITICAL" || emailIntelResult.risk_level === "HIGH"
-                      ? "bg-red-500/20 text-red-300 border border-red-500/40"
-                      : emailIntelResult.risk_level === "MEDIUM"
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                      : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                  }`}>
-                    {emailIntelResult.risk_level} ({emailIntelResult.risk_score}/100)
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="submit"
+                    className={`h-9 px-4 rounded-md border text-[13px] font-medium cursor-pointer transition ${secondaryBtnCls}`}
+                  >
+                    Queue Target
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleProcessing}
+                    disabled={isProcessing || submittedData.length === 0}
+                    className={`h-9 px-4 rounded-md text-[13px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                  >
+                    {isProcessing ? "Collecting..." : "Start Processing"}
+                  </button>
+                  <span className={`text-[11.5px] ml-auto ${mutedCls}`}>
+                    Configure optional API keys in{" "}
+                    <button type="button" onClick={() => navigate("/settings")} className="underline cursor-pointer">
+                      Settings
+                    </button>
                   </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
-                    <p className="font-semibold mb-1">Gravatar &amp; GitHub</p>
-                    <p>Gravatar: {emailIntelResult.gravatar?.found ? (emailIntelResult.gravatar.display_name || "Found") : "Not found"}</p>
-                    <p>GitHub: {emailIntelResult.github?.found ? emailIntelResult.github.accounts.map((a) => `@${a.username}`).join(", ") : "None"}</p>
-                  </div>
-                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
-                    <p className="font-semibold mb-1">OpenPGP Keys</p>
-                    <p>{emailIntelResult.pgp?.found ? `${emailIntelResult.pgp.keys?.length || 1} key(s) found` : "No public PGP keys"}</p>
-                    {emailIntelResult.pgp?.alternate_emails?.length > 0 && (
-                      <p className="text-amber-300 mt-1">Alt emails: {emailIntelResult.pgp.alternate_emails.join(", ")}</p>
-                    )}
-                  </div>
-                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
-                    <p className="font-semibold mb-1">Breaches (XposedOrNot)</p>
-                    <p>
-                      {emailIntelResult.breaches?.breach_count > 0
-                        ? emailIntelResult.breaches.breaches.slice(0, 6).map((b) => b.name).join(", ")
-                        : "No breaches reported"}
-                    </p>
-                  </div>
-                </div>
-              </div>
+              </form>
             )}
+          </div>
 
-            {domainReconResult && (
-              <div className={`glass-card backdrop-blur-xl rounded-2xl p-5 border ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"}`}>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div>
-                    <h3 className="text-lg font-bold">
-                      Domain &amp; Infrastructure Recon &mdash; <span className="text-blue-400">{domainReconResult.target}</span>
-                    </h3>
-                    <p className={`text-xs ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                      IPs: <strong>{(domainReconResult.summary?.resolved_ips || []).slice(0, 4).join(", ") || "None"}</strong> &bull;
-                      Subdomains: <strong>{domainReconResult.summary?.subdomains_count || 0}</strong> &bull;
-                      Open Ports: <strong>{(domainReconResult.summary?.open_ports || []).join(", ") || "None"}</strong> &bull;
-                      Finished in {domainReconResult.elapsed_seconds}s
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-                      ["A", "B"].includes(domainReconResult.summary?.http_security_grade)
-                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                        : domainReconResult.summary?.http_security_grade === "C"
-                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                        : "bg-red-500/20 text-red-300 border border-red-500/40"
-                    }`}>
-                      HTTP Headers: {domainReconResult.summary?.http_security_grade || "N/A"}
-                    </span>
-                    {domainReconResult.summary?.cves?.length > 0 && (
-                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-red-500/20 text-red-300 border border-red-500/40">
-                        {domainReconResult.summary.cves.length} CVE(s)
-                      </span>
-                    )}
-                  </div>
+          {/* Live Inline Collection Progress Bar */}
+          {isProcessing && (
+            <div className="app-surface rounded-lg overflow-hidden">
+              <div className="h-[2px] bg-zinc-800">
+                <div
+                  className="h-full bg-blue-500 transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+              <div className="px-4 py-2.5 flex items-center justify-between text-[12px]">
+                <span>
+                  Collecting: <strong className="font-mono">{currentPlatform || "Preparing..."}</strong>
+                </span>
+                <span className="font-mono tabular-nums text-zinc-400">{progressPercent}%</span>
+              </div>
+            </div>
+          )}
+
+          {/* Structured Highlights (Username Hunter / Email Intel / Domain Recon) */}
+          {hunterResult && (
+            <div className="app-surface rounded-lg overflow-hidden">
+              <div className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${borderCls}`}>
+                <div>
+                  <h3 className="text-[13px] font-semibold">
+                    Username Hunter &mdash; <span className="font-mono text-blue-400">@{hunterResult.username}</span>
+                  </h3>
+                  <p className={`text-[11.5px] mt-0.5 ${mutedCls}`}>
+                    {hunterResult.total_found}/{hunterResult.total_checked} platforms ({hunterResult.high_confidence_found} high-confidence) in {hunterResult.elapsed_seconds}s
+                  </p>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
-                    <p className="font-semibold mb-1">RDAP &amp; TLS</p>
-                    <p>Registrar: {domainReconResult.rdap?.registrar || domainReconResult.rdap?.name || "N/A"}</p>
-                    <p>TLS Issuer: {domainReconResult.tls?.issuer_org || "N/A"} {domainReconResult.tls?.days_remaining != null ? `(${domainReconResult.tls.days_remaining}d left)` : ""}</p>
-                    <p>DNSSEC: {domainReconResult.summary?.dnssec ? "Enabled" : "Not validated"}</p>
-                  </div>
-                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
-                    <p className="font-semibold mb-1">Shodan InternetDB (Keyless)</p>
-                    <p>Ports: {(domainReconResult.summary?.open_ports || []).join(", ") || "None exposed"}</p>
-                    <p>Tags: {(domainReconResult.summary?.tags || []).join(", ") || "None"}</p>
-                    {domainReconResult.summary?.cves?.length > 0 && (
-                      <p className="text-red-300 mt-1">CVEs: {domainReconResult.summary.cves.slice(0, 6).join(", ")}</p>
-                    )}
-                  </div>
-                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
-                    <p className="font-semibold mb-1">CT Subdomains ({domainReconResult.summary?.subdomains_count || 0})</p>
-                    <p className="break-all">
-                      {(domainReconResult.subdomains?.subdomains || []).slice(0, 8).join(", ") || "None discovered"}
-                    </p>
-                  </div>
+                <div className="flex flex-wrap gap-1">
+                  {["All", ...Object.keys(hunterResult.categories_breakdown || {})].map((cat) => (
+                    <button
+                      key={cat}
+                      onClick={() => setHunterCategory(cat)}
+                      className={`h-6 px-2 rounded border text-[11px] cursor-pointer transition ${
+                        hunterCategory === cat
+                          ? isDark
+                            ? "bg-zinc-100 text-zinc-950 border-zinc-100 font-medium"
+                            : "bg-zinc-900 text-white border-zinc-900 font-medium"
+                          : secondaryBtnCls
+                      }`}
+                    >
+                      {cat}
+                      {cat !== "All" ? ` (${hunterResult.categories_breakdown[cat]})` : ""}
+                    </button>
+                  ))}
                 </div>
               </div>
-            )}
+              <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto">
+                {(hunterResult.found_profiles || [])
+                  .filter((p) => hunterCategory === "All" || p.category === hunterCategory)
+                  .map((p) => (
+                    <a
+                      key={`${p.site}-${p.url}`}
+                      href={p.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`block p-3 rounded-md border transition hover:border-zinc-500 ${innerCardCls}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-[12px] truncate">{p.site}</span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${borderCls} ${mutedCls}`}>
+                          {p.category}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-blue-400 truncate mt-1">{p.url}</p>
+                    </a>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {emailIntelResult && (
+            <div className="app-surface rounded-lg p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[13px] font-semibold">
+                    Email Intelligence &mdash; <span className="font-mono text-blue-400">{emailIntelResult.email}</span>
+                  </h3>
+                  <p className={`text-[11.5px] mt-0.5 ${mutedCls}`}>
+                    Provider: {emailIntelResult.dns_security?.mail_provider || emailIntelResult.domain_info?.provider} &bull; SPF:{" "}
+                    {emailIntelResult.dns_security?.has_spf ? "Yes" : "No"} &bull; DMARC:{" "}
+                    {emailIntelResult.dns_security?.dmarc_policy || "None"} &bull; Breaches:{" "}
+                    {emailIntelResult.breaches?.breach_count || 0}
+                  </p>
+                </div>
+                <span className={`px-2 py-0.5 rounded border text-[11px] font-mono ${borderCls}`}>
+                  {emailIntelResult.risk_level} ({emailIntelResult.risk_score}/100)
+                </span>
+              </div>
+            </div>
+          )}
+
+          {domainReconResult && (
+            <div className="app-surface rounded-lg p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[13px] font-semibold">
+                    Domain Recon &mdash; <span className="font-mono text-blue-400">{domainReconResult.target}</span>
+                  </h3>
+                  <p className={`text-[11.5px] mt-0.5 ${mutedCls}`}>
+                    IPs: {(domainReconResult.summary?.resolved_ips || []).slice(0, 4).join(", ") || "None"} &bull; Subdomains:{" "}
+                    {domainReconResult.summary?.subdomains_count || 0} &bull; Ports:{" "}
+                    {(domainReconResult.summary?.open_ports || []).join(", ") || "None"}
+                  </p>
+                </div>
+                <span className={`px-2 py-0.5 rounded border text-[11px] font-mono ${borderCls}`}>
+                  Headers: {domainReconResult.summary?.http_security_grade || "N/A"}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Raw Collector Output Grid */}
+          <div>
+            <div className={`text-[12px] font-semibold mb-2.5 ${mutedCls}`}>Collector Outputs ({platforms.length})</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {outputs.map((output, idx) => {
+                const hasData =
+                  output &&
+                  output !== "Waiting..." &&
+                  output !== "Skipped" &&
+                  !output.includes("No data") &&
+                  !output.includes("Error");
+                return (
+                  <div key={idx} className="app-surface rounded-lg overflow-hidden flex flex-col h-44">
+                    <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0 ${borderCls}`}>
+                      <span className="text-[12px] font-medium truncate">{platforms[idx]}</span>
+                      <div className="flex items-center gap-1.5">
+                        {hasData ? (
+                          <>
+                            <button
+                              onClick={() => navigator.clipboard?.writeText(output)}
+                              className={`h-6 px-2 rounded border text-[10.5px] cursor-pointer ${secondaryBtnCls}`}
+                            >
+                              Copy
+                            </button>
+                            <button
+                              onClick={() => {
+                                const blob = new Blob([output], { type: "application/json" });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement("a");
+                                a.href = url;
+                                a.download = `${platforms[idx]}_data.json`;
+                                a.click();
+                                URL.revokeObjectURL(url);
+                              }}
+                              className={`h-6 px-2 rounded border text-[10.5px] cursor-pointer ${secondaryBtnCls}`}
+                            >
+                              JSON
+                            </button>
+                          </>
+                        ) : (
+                          <span className={`text-[10.5px] font-mono ${mutedCls}`}>
+                            {output === "Skipped" ? "skipped" : output === "Waiting..." ? "idle" : "empty"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <pre className={`p-3 text-[11px] font-mono overflow-auto flex-1 whitespace-pre-wrap break-words ${mutedCls}`}>
+                      {output}
+                    </pre>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Footer Navigation */}
+          <div className={`mt-auto pt-4 flex justify-between items-center border-t ${borderCls}`}>
+            <button
+              onClick={() => navigate("/dashboard")}
+              className={`h-8 px-3 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}
+            >
+              &larr; Dashboard
+            </button>
+            <button
+              onClick={() => navigate("/datacorrelation")}
+              className={`h-8 px-3.5 rounded-md text-[12px] font-medium cursor-pointer ${primaryBtnCls}`}
+            >
+              Data Correlation &rarr;
+            </button>
+          </div>
+        </div>
+
+        {/* Rate-Limit Wait Modal */}
+        {waitModal.show && (
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+            <div className="app-surface rounded-lg p-5 max-w-sm w-full space-y-4">
+              <h3 className="text-[14px] font-semibold">Rate Limit on {waitModal.platform}</h3>
+              <p className={`text-[12.5px] leading-relaxed ${mutedCls}`}>
+                Waiting {countdown}s before retrying. You can continue immediately or cancel the batch.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={cancelProcessing}
+                  className="h-8 px-3 rounded-md border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[12px] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={continueAfterWait}
+                  className={`h-8 px-3.5 rounded-md text-[12px] font-medium cursor-pointer ${primaryBtnCls}`}
+                >
+                  Continue
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
-        {/* Output Panels */}
-        <div className="grid grid-cols-2 grid-rows-2 gap-4 mb-6">
-          {outputs.map((output, idx) => {
-            const hasData = output && output !== "Waiting..." && output !== "Skipped" && !output.includes("No data") && !output.includes("Error");
-            return (
-              <div
-                key={idx}
-                className={`glass-card backdrop-blur-xl rounded-2xl p-4 h-44 overflow-auto relative group border ${
-                  isDark
-                    ? "bg-white/5 border-white/10"
-                    : "bg-white border-gray-200"
-                }`}
-              >
-                <div className="flex justify-between items-center mb-2">
-                  <h4 className="font-semibold">{platforms[idx] || `Output Panel ${idx + 1}`}</h4>
-                  {/* Copy & Download Buttons */}
-                  {hasData && (
-                    <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(output);
-                        }}
-                        className={`p-1.5 rounded-lg transition-all ${isDark ? "bg-gray-700/60 hover:bg-gray-600 text-gray-300 hover:text-white" : "bg-gray-100 hover:bg-gray-200 text-gray-500 hover:text-gray-800"}`}
-                        title="Copy to clipboard"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <rect x="9" y="9" width="10" height="10" rx="2" />
-                          <path d="M5 15V5a2 2 0 0 1 2-2h10" />
-                        </svg>
-                      </button>
-                      <button
-                        onClick={() => {
-                          const blob = new Blob([output], { type: "application/json" });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = url;
-                          a.download = `${platforms[idx] || "output"}_data.json`;
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
-                          URL.revokeObjectURL(url);
-                        }}
-                        className={`p-1.5 rounded-lg transition-all ${isDark ? "bg-gray-700/60 hover:bg-gray-600 text-gray-300 hover:text-white" : "bg-gray-100 hover:bg-gray-200 text-gray-500 hover:text-gray-800"}`}
-                        title="Download JSON"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M12 4v12m0 0-4-4m4 4 4-4" />
-                        </svg>
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <pre
-                  className={`text-sm whitespace-pre-wrap break-words ${
-                    isDark ? "text-gray-300" : "text-gray-800"
-                  }`}
+        {/* Overwrite Confirmation Modal */}
+        {overwriteModal.show && (
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+            <div className="app-surface rounded-lg p-5 max-w-sm w-full space-y-4">
+              <h3 className="text-[14px] font-semibold">Overwrite Existing Collection?</h3>
+              <p className={`text-[12.5px] leading-relaxed ${mutedCls}`}>
+                Target <span className="font-mono font-medium">{overwriteModal.identifier}</span> already has collected records. Running again will overwrite previous platform outputs.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setOverwriteModal({ show: false, identifier: "", pendingAction: "", data: null })}
+                  className={`h-8 px-3 rounded-md border text-[12px] cursor-pointer ${secondaryBtnCls}`}
                 >
-                  {output}
-                </pre>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Popup */}
-        <AnimatePresence>
-          {showPopup && (
-            <motion.div initial={{ scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0, opacity: 0 }} className="fixed inset-0 flex items-center justify-center z-50">
-              <div className="themed-modal">
-                <div className="themed-card">
-                  <video
-                    src={theme === 'dark' ? loaderVideoDark : loaderVideoLight}
-                    autoPlay muted loop
-                    className={`w-full h-full ${theme === 'light' ? 'object-cover filter brightness-105 contrast-105' : 'object-contain'}`}
-                  />
-                </div>
-                <div className="title mt-2">Collection In Progress</div>
-                <div className="subtitle text-sm">{currentPlatform ? `Processing: ${currentPlatform}` : "Preparing..."}</div>
-
-                <div className="w-full mt-4">
-                  <div className="progress-track">
-                    <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-                  </div>
-                  <div className="percent text-center mt-2">{progressPercent}%</div>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Wait Modal */}
-        <AnimatePresence>
-          {waitModal.show && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 flex items-center justify-center z-50">
-              <div className="bg-black/90 backdrop-blur-xl rounded-3xl p-8 flex flex-col items-center justify-center shadow-2xl border border-white/10 max-w-sm text-center">
-                <p className="text-white text-lg font-semibold mb-4">
-                  Rate limit hit on {waitModal.platform}. Please wait {countdown} seconds or continue now.
-                </p>
-                <div className="flex gap-4 mt-4">
-                  <button onClick={cancelProcessing} className="px-6 py-2 bg-red-600 rounded-lg font-semibold hover:bg-red-500">Cancel</button>
-                  <button onClick={continueAfterWait} className="px-6 py-2 bg-green-600 rounded-lg font-semibold hover:bg-green-500">Continue</button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Overwrite confirmation modal */}
-        <AnimatePresence>
-          {overwriteModal.show && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 flex items-center justify-center z-50">
-              <div className="bg-black/90 backdrop-blur-xl rounded-3xl p-8 flex flex-col items-center justify-center shadow-2xl border border-white/10 max-w-sm text-center">
-                <p className="text-white text-lg font-semibold mb-4">Profile "{overwriteModal.identifier}" already has collected data.</p>
-                <p className="text-gray-300 text-sm">Do you want to overwrite existing results? This will replace previous collection for this profile.</p>
-                <div className="flex gap-4 mt-6">
-                  <button onClick={() => { setOverwriteModal({ show: false, identifier: "", pendingAction: "", data: null }); }} className="px-6 py-2 bg-gray-700 rounded-lg font-semibold hover:bg-gray-600">Cancel</button>
-                  <button onClick={() => {
-                    // perform the pending action
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
                     const action = overwriteModal.pendingAction;
                     const payload = overwriteModal.data;
                     setOverwriteModal({ show: false, identifier: "", pendingAction: "", data: null });
-                    if (action === "save") {
-                      performSave(payload.filteredData, payload.selected);
-                    } else if (action === "process") {
-                      // remove existing marker and proceed
-                      startProcessingActual();
-                    }
-                  }} className="px-6 py-2 bg-green-600 rounded-lg font-semibold hover:bg-green-500">Overwrite</button>
-                </div>
+                    if (action === "save") performSave(payload.filteredData, payload.selected);
+                    else if (action === "process") startProcessingActual();
+                  }}
+                  className={`h-8 px-3.5 rounded-md text-[12px] font-medium cursor-pointer ${primaryBtnCls}`}
+                >
+                  Overwrite
+                </button>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <p className={`mt-2 text-xs ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-          Ensure your API keys in <strong>Settings</strong> are filled for accurate data correlation.
-        </p>
-        <div className={`mt-auto pt-4 flex justify-between items-center border-t ${isDark ? "border-white/5" : "border-gray-200"}`}>
-          <button onClick={() => navigate('/dashboard')} className={`px-4 py-2 rounded-full font-medium shadow ${isDark ? "bg-gray-700 hover:bg-gray-600 text-white" : "bg-gray-100 hover:bg-gray-200 text-gray-800"}`}>&larr; Dashboard</button>
-          <button onClick={() => navigate('/datacorrelation')} className={`px-5 py-3 rounded-full font-semibold shadow-lg ${isDark ? "bg-gray-700 hover:bg-gray-600 text-white" : "bg-blue-600 hover:bg-blue-500 text-white"}`}>Data Correlation &rarr;</button>
-        </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
