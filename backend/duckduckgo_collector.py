@@ -108,12 +108,26 @@ class DuckDuckGoOSINT:
     async def collect_osint(self, full_name, keywords=''):
         query = f"{full_name} {keywords}".strip()
         results = await self.fetch_duckduckgo(query)
-        os.makedirs('osint_results', exist_ok=True)
-        safe_name = '_'.join([full_name.replace(' ','_'), keywords.replace(' ','_')]) if keywords else full_name.replace(' ','_')
-        filepath = f'osint_results/{safe_name}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.json'
-        with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump({'params': {'full_name': full_name, 'keywords': keywords}, 'timestamp': datetime.now().isoformat(), 'results': results}, f, indent=2, ensure_ascii=False)
-        logger.info(f"✅ DuckDuckGo OSINT saved → {filepath}")
+        raw_name = '_'.join([full_name, keywords]) if keywords else full_name
+        safe_name = re.sub(r'[^A-Za-z0-9._-]+', '_', raw_name).strip('_') or 'query'
+        filename = f'{safe_name}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.json'
+        payload = {
+            'params': {'full_name': full_name, 'keywords': keywords},
+            'timestamp': datetime.now().isoformat(),
+            'results': results,
+        }
+        filepath = None
+        for out_dir in ('osint_results', '/tmp/shadowhorn_osint_results'):
+            try:
+                os.makedirs(out_dir, exist_ok=True)
+                candidate = os.path.join(out_dir, filename)
+                with open(candidate, 'w', encoding='utf-8') as f:
+                    json.dump(payload, f, indent=2, ensure_ascii=False)
+                filepath = candidate
+                logger.info(f"DuckDuckGo OSINT saved -> {filepath}")
+                break
+            except OSError as exc:
+                logger.warning(f"Could not write DuckDuckGo cache to {out_dir}: {exc}")
         return filepath, results
 
 # -----------------------------
