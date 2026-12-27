@@ -606,9 +606,10 @@ def collect_osint(
                 pass
 
     if not resolved_username:
-        # Could not resolve a usable Medium handle
         return {
             "platform": "Medium",
+            "status": "not_found",
+            "notice": f"Could not find a public Medium profile for '{search_query}'.",
             "query": search_query,
             "collected_at": dt.datetime.utcnow().isoformat(),
             "resolved_username": None,
@@ -619,10 +620,7 @@ def collect_osint(
                 "articles_found": 0,
                 "articles_with_content": 0,
             },
-            "errors": [
-                "Could not resolve Medium username from input",
-            ]
-            + ([resolution_error] if resolution_error else []),
+            "errors": [],
         }
 
     # Run the main scraper using the resolved username
@@ -631,15 +629,19 @@ def collect_osint(
         include_articles=include_articles,
         article_limit=article_limit,
     )
+    summary = raw_results.get("summary") or {}
+    found = bool(summary.get("profile_found") or summary.get("articles_found"))
 
     return {
         "platform": "Medium",
+        "status": "ok" if found else "not_found",
+        "notice": None if found else f"No public Medium stories or profile found for '@{resolved_username}'.",
         "query": search_query,
         "collected_at": raw_results.get("timestamp", dt.datetime.utcnow().isoformat()),
         "resolved_username": resolved_username,
         "profile": raw_results.get("profile", {}),
         "articles": raw_results.get("articles", {}),
-        "summary": raw_results.get("summary", {}),
+        "summary": summary,
         "errors": raw_results.get("errors", []),
     }
 

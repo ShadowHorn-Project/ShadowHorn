@@ -4,40 +4,54 @@ Reddit OSINT Collector (Flask + React Ready)
 Usage: collect_osint(username)
 """
 
-import requests
-import json
-import time
-import re
-from collections import Counter
-from urllib.parse import urlparse
 import logging
-from pathlib import Path
+import re
+import time
+from collections import Counter
 from datetime import datetime
+from urllib.parse import quote, urlparse
 
-BASE = "https://www.reddit.com"
-HEADERS = {"User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)"}
+import requests
+
+from storage_utils import safe_write_json, sanitize_filename_part
+
+BASES = ("https://www.reddit.com", "https://old.reddit.com")
+HEADERS = {
+    "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)",
+    "Accept": "application/json",
+}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger(__name__)
 
-# -----------------------------
-# OSINT Results Folder
-# -----------------------------
-OSINT_RESULTS_DIR = Path("osint_results")
-OSINT_RESULTS_DIR.mkdir(exist_ok=True)
 
-# -----------------------------
-# Helper Functions
-# -----------------------------
-def safe_get(url):
-    try:
-        resp = requests.get(url, headers=HEADERS, timeout=10)
-        if resp.status_code == 200:
-            return resp.json()
-        else:
-            logging.warning(f"Non-200 response for {url}: {resp.status_code}")
-    except Exception as e:
-        logging.error(f"Error fetching {url}: {e}")
-    return {}
+def safe_get(path: str):
+    """Fetch a Reddit JSON path with polite fallback to old.reddit.com on 403/429.
+
+    Returns (json_dict, status_code).
+    """
+    last_status = 0
+    for base in BASES:
+        url = f"{base}{path}"
+        try:
+            resp = requests.get(url, headers=HEADERS, timeout=10)
+            last_status = resp.status_code
+            if resp.status_code == 200:
+                try:
+                    return resp.json(), 200
+                except ValueError:
+                    return {}, 502
+            if resp.status_code == 404:
+                return {}, 404
+            if resp.status_code in (403, 429):
+                logger.warning("Reddit returned HTTP %s for %s", resp.status_code, url)
+                continue
+            logger.warning("Unexpected Reddit HTTP %s for %s", resp.status_code, url)
+            return {}, resp.status_code
+        except requests.RequestException as exc:
+            logger.warning("Reddit request error for %s: %s", url, exc)
+            last_status = 0
+    return {}, last_status
 
 
 def extract_external_links(text):
@@ -53,14 +67,24 @@ def extract_external_links(text):
     return sorted(set(filtered))
 
 
-# -----------------------------
-# Fetch Data
-# -----------------------------
+def fetch_trophies(username):
+    data, code = safe_get(f"/api/v1/user/{quote(username)}/trophies.json")
+    if code != 200 or not data:
+        return []
+    trophies = data.get("data", {}).get("trophies", [])
+    return [t["data"].get("name") for t in trophies if isinstance(t, dict) and isinstance(t.get("data"), dict)]
+
+
 def fetch_user_info(username):
-    data = safe_get(f"{BASE}/user/{username}/about.json")
-    if not data:
-        return {}
+    data, code = safe_get(f"/user/{quote(username)}/about.json")
+    if code != 200 or not data:
+        return {}, code
     user = data.get("data", {})
+    if not user or user.get("is_suspended"):
+        return {
+            "username": user.get("name") or username,
+            "is_suspended": bool(user.get("is_suspended")),
+        }, 200
     return {
         "username": user.get("name"),
         "id": user.get("id"),
@@ -70,25 +94,19 @@ def fetch_user_info(username):
         "karma": {
             "total": user.get("total_karma"),
             "link_karma": user.get("link_karma"),
-            "comment_karma": user.get("comment_karma")
+            "comment_karma": user.get("comment_karma"),
         },
-        "trophies": fetch_trophies(username)
-    }
-
-
-def fetch_trophies(username):
-    data = safe_get(f"{BASE}/api/v1/user/{username}/trophies.json")
-    if not data:
-        return []
-    trophies = data.get("data", {}).get("trophies", [])
-    return [t["data"].get("name") for t in trophies]
+        "trophies": fetch_trophies(username),
+    }, 200
 
 
 def fetch_posts(username, limit=50):
-    data = safe_get(f"{BASE}/user/{username}/submitted.json?limit={limit}")
+    data, code = safe_get(f"/user/{quote(username)}/submitted.json?limit={limit}")
+    if code != 200 or not data:
+        return []
     posts = []
     for p in data.get("data", {}).get("children", []):
-        post = p["data"]
+        post = p.get("data") or {}
         posts.append({
             "id": post.get("id"),
             "title": post.get("title"),
@@ -97,7 +115,7 @@ def fetch_posts(username, limit=50):
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(post.get("created_utc", 0))),
             "upvotes": post.get("ups"),
             "downvotes": post.get("downs"),
-            "url": f"https://reddit.com{post.get('permalink')}",
+            "url": f"https://reddit.com{post.get('permalink', '')}",
             "media_url": post.get("url_overridden_by_dest"),
             "external_links": extract_external_links(post.get("selftext", "")),
         })
@@ -105,42 +123,41 @@ def fetch_posts(username, limit=50):
 
 
 def fetch_comments(username, limit=50):
-    data = safe_get(f"{BASE}/user/{username}/comments.json?limit={limit}")
+    data, code = safe_get(f"/user/{quote(username)}/comments.json?limit={limit}")
+    if code != 200 or not data:
+        return []
     comments = []
     for c in data.get("data", {}).get("children", []):
-        comment = c["data"]
+        comment = c.get("data") or {}
         comments.append({
             "id": comment.get("id"),
             "content": comment.get("body"),
             "subreddit": comment.get("subreddit"),
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(comment.get("created_utc", 0))),
             "score": comment.get("score"),
-            "link_url": f"https://reddit.com{comment.get('permalink')}",
+            "link_url": f"https://reddit.com{comment.get('permalink', '')}",
             "external_links": extract_external_links(comment.get("body", "")),
         })
     return comments
 
 
-# -----------------------------
-# Analytics
-# -----------------------------
 def analyze_activity(posts, comments):
-    all_subs = [p["subreddit"] for p in posts] + [c["subreddit"] for c in comments]
+    all_subs = [p["subreddit"] for p in posts if p.get("subreddit")] + [
+        c["subreddit"] for c in comments if c.get("subreddit")
+    ]
     active_subs = Counter(all_subs).most_common(5)
 
-    timestamps = [p["timestamp"] for p in posts + comments]
+    timestamps = [p["timestamp"] for p in posts + comments if p.get("timestamp")]
     hours = [int(t.split(" ")[1].split(":")[0]) for t in timestamps if " " in t]
     hour_counts = Counter(hours)
     active_hours = hour_counts.most_common(5)
 
-    # Estimate likely sleep window (lowest 6-hour rolling UTC activity) -> inferred timezone hint
     inferred_tz_hint = None
     if len(hours) >= 5:
         quiet_start = min(
             range(24),
             key=lambda h: sum(hour_counts.get((h + offset) % 24, 0) for offset in range(6)),
         )
-        # Assume typical sleep midpoint is ~04:00 local time (quiet_start + 3h UTC)
         sleep_mid_utc = (quiet_start + 3) % 24
         offset = 4 - sleep_mid_utc
         if offset > 12:
@@ -154,7 +171,7 @@ def analyze_activity(posts, comments):
         "active_hours_utc": active_hours,
         "inferred_timezone": inferred_tz_hint,
         "total_posts": len(posts),
-        "total_comments": len(comments)
+        "total_comments": len(comments),
     }
 
 
@@ -162,66 +179,87 @@ def collect_external_links(posts, comments):
     links = []
     for p in posts + comments:
         links.extend(p.get("external_links", []))
-    return list(set(links))
+    return sorted(set(links))
 
 
-# -----------------------------
-# Master Collector
-# -----------------------------
 def collect_osint(username):
-    logging.info(f"[+] Collecting Reddit OSINT for user: {username}")
-    user_info = fetch_user_info(username)
+    logger.info("[+] Collecting Reddit OSINT for user: %s", username)
+    user_info, code = fetch_user_info(username)
+
+    if code == 404:
+        return {
+            "status": "not_found",
+            "notice": f"Reddit user 'u/{username}' was not found.",
+            "meta": {"username": username, "collected_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())},
+            "user_info": {},
+            "posts": [],
+            "comments": [],
+            "activity_metrics": analyze_activity([], []),
+            "external_links": [],
+        }
+
+    if code in (403, 429):
+        return {
+            "status": "rate_limited",
+            "notice": f"Reddit temporarily rate-limited unauthenticated JSON lookups (HTTP {code}). Try again shortly.",
+            "meta": {"username": username, "collected_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())},
+            "user_info": {},
+            "posts": [],
+            "comments": [],
+            "activity_metrics": analyze_activity([], []),
+            "external_links": [],
+        }
+
+    if code != 200:
+        return {
+            "status": "unavailable",
+            "notice": "Could not reach Reddit public JSON API right now.",
+            "meta": {"username": username, "collected_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())},
+            "user_info": {},
+            "posts": [],
+            "comments": [],
+            "activity_metrics": analyze_activity([], []),
+            "external_links": [],
+        }
+
     posts = fetch_posts(username)
     comments = fetch_comments(username)
     activity = analyze_activity(posts, comments)
     external_links = collect_external_links(posts, comments)
 
     return {
+        "status": "ok",
+        "notice": None,
         "meta": {
             "username": username,
-            "collected_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+            "collected_at": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
         },
         "user_info": user_info,
         "posts": posts,
         "comments": comments,
         "activity_metrics": activity,
-        "external_links": external_links
+        "external_links": external_links,
     }
 
 
-# -----------------------------
-# Save JSON to osint_results
-# -----------------------------
 def save_reddit_result(username, data):
-    # Remove previous files
-    for old_file in OSINT_RESULTS_DIR.glob(f"{username}_Reddit_*.json"):
-        try:
-            old_file.unlink()
-        except Exception as e:
-            logging.warning(f"Failed to delete old file {old_file}: {e}")
-
-    # Save new file
+    safe_user = sanitize_filename_part(username, fallback="reddit_user")
     timestamp = int(datetime.utcnow().timestamp())
-    file_path = OSINT_RESULTS_DIR / f"{username}_Reddit_{timestamp}.json"
-    try:
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-        logging.info(f"[+] Saved Reddit OSINT for {username} → {file_path}")
-    except Exception as e:
-        logging.error(f"[!] Failed to save Reddit OSINT: {e}")
-    return file_path
+    return safe_write_json(
+        f"{safe_user}_Reddit_{timestamp}.json",
+        data,
+        cleanup_glob=f"{safe_user}_Reddit_*.json",
+    )
 
 
-# -----------------------------
-# CLI test mode
-# -----------------------------
 if __name__ == "__main__":
     import sys
+
     if len(sys.argv) < 2:
         print("Usage: python3 reddit_collector.py <username>")
-        exit(1)
+        sys.exit(1)
 
     username = sys.argv[1]
     result = collect_osint(username)
-    save_reddit_result(username, result)
-    print(f"✔️ Reddit OSINT saved in osint_results folder")
+    path = save_reddit_result(username, result)
+    print(f"Reddit OSINT ({result['status']}) -> {path}")

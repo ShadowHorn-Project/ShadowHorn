@@ -40,7 +40,9 @@ const DataCollection = () => {
   const [formData, setFormData] = useState({ username: "", email: "", domain: "", fullname: "", keyword: "" });
   const [selectedPlatforms, setSelectedPlatforms] = useState(Object.fromEntries(platforms.map((p) => [p, false])));
   const [submittedData, setSubmittedData] = useState([]);
-  const [outputs, setOutputs] = useState(Array(platforms.length).fill("Waiting..."));
+  const [outputs, setOutputs] = useState(
+    platforms.map(() => ({ state: "idle", notice: "", payload: null }))
+  );
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("success");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -119,7 +121,7 @@ const DataCollection = () => {
     recordCollectedIdent(payload);
     setMessage("Target queued. Click Start Collection to run.");
     setMessageType("success");
-    setOutputs(Array(platforms.length).fill("Waiting..."));
+    setOutputs(platforms.map(() => ({ state: "idle", notice: "", payload: null })));
   };
 
   useEffect(() => {
@@ -140,7 +142,7 @@ const DataCollection = () => {
       if (!built) return;
       data = built;
       setSubmittedData([built]);
-      setOutputs(Array(platforms.length).fill("Waiting..."));
+      setOutputs(platforms.map(() => ({ state: "idle", notice: "", payload: null })));
     }
 
     const ident = data.username || data.email || data.domain || data.fullname || "";
@@ -175,18 +177,21 @@ const DataCollection = () => {
     setProgressPercent(0);
     setCurrentPlatform("");
 
-    const newOutputs = Array(platforms.length).fill("Waiting...");
+    const newOutputs = platforms.map(() => ({ state: "idle", notice: "", payload: null }));
     setOutputs([...newOutputs]);
 
     for (let i = 0; i < platforms.length; i++) {
       const platform = platforms[i];
       setCurrentPlatform(platform);
       if (!data.platforms.includes(platform)) {
-        newOutputs[i] = "Skipped";
+        newOutputs[i] = { state: "skipped", notice: "Not selected in this run.", payload: null };
         setOutputs([...newOutputs]);
         setProgressPercent(Math.round(((i + 1) / platforms.length) * 100));
         continue;
       }
+
+      newOutputs[i] = { state: "running", notice: "Querying source...", payload: null };
+      setOutputs([...newOutputs]);
 
       try {
         const res = await authFetch("/api/collect-profile", {
@@ -194,34 +199,73 @@ const DataCollection = () => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...data, platforms: [platform] }),
         });
-        const result = await res.json();
+        const result = await res.json().catch(() => ({}));
 
-        if (result.results?.[platform]?.wait_seconds > 0) {
-          newOutputs[i] = `${platform} delayed due to rate limit`;
+        if (!res.ok) {
+          newOutputs[i] = {
+            state: "unavailable",
+            notice: result.error || `Request failed (HTTP ${res.status}).`,
+            payload: null,
+          };
           setOutputs([...newOutputs]);
-          startCountdown(platform, result.results[platform].wait_seconds);
+          setProgressPercent(Math.round(((i + 1) / platforms.length) * 100));
           continue;
         }
 
         const platformData = result.results?.[platform];
+        if (platformData?.wait_seconds > 0 && platformData?.status === "rate_limited") {
+          newOutputs[i] = {
+            state: "rate_limited",
+            notice: platformData.notice || `${platform} temporarily rate-limited.`,
+            payload: platformData,
+          };
+          setOutputs([...newOutputs]);
+          startCountdown(platform, platformData.wait_seconds);
+          continue;
+        }
+
         if (!platformData || Object.keys(platformData).length === 0) {
-          newOutputs[i] = `${platform}: No data`;
+          newOutputs[i] = { state: "no_results", notice: "No data returned for this target.", payload: null };
         } else {
-          newOutputs[i] = JSON.stringify(platformData, null, 2);
-          if (platform === "Username Hunter" && !platformData.error) {
+          const st = String(platformData.status || "").toLowerCase();
+          if (st === "requires_api_key") {
+            newOutputs[i] = { state: "requires_api_key", notice: platformData.notice || "Optional API key required.", payload: null };
+          } else if (st === "skipped") {
+            newOutputs[i] = { state: "skipped", notice: platformData.notice || "Input field not provided for this source.", payload: null };
+          } else if (st === "rate_limited") {
+            newOutputs[i] = { state: "rate_limited", notice: platformData.notice || "Source rate-limited this request.", payload: platformData };
+          } else if (st === "not_found" || st === "no_results") {
+            newOutputs[i] = { state: "no_results", notice: platformData.notice || "No matching public records found.", payload: platformData };
+          } else if (st === "unavailable" || platformData.error) {
+            newOutputs[i] = {
+              state: "unavailable",
+              notice: platformData.notice || platformData.error || "Source temporarily unavailable.",
+              payload: null,
+            };
+          } else if (st === "partial") {
+            newOutputs[i] = { state: "partial", notice: platformData.notice || "", payload: platformData };
+          } else {
+            newOutputs[i] = { state: "ok", notice: platformData.notice || "", payload: platformData };
+          }
+
+          if (platform === "Username Hunter" && !platformData.error && st !== "unavailable" && st !== "skipped") {
             setHunterResult(platformData);
             setHunterCategory("All");
           }
-          if (platform === "Email Intel" && !platformData.error) {
+          if (platform === "Email Intel" && !platformData.error && st !== "unavailable" && st !== "skipped") {
             setEmailIntelResult(platformData);
           }
-          if (platform === "Domain Recon" && !platformData.error) {
+          if (platform === "Domain Recon" && !platformData.error && st !== "unavailable" && st !== "skipped") {
             setDomainReconResult(platformData);
           }
         }
         setOutputs([...newOutputs]);
       } catch {
-        newOutputs[i] = `${platform}: Error connecting to backend`;
+        newOutputs[i] = {
+          state: "unavailable",
+          notice: "Could not reach ShadowHorn backend API.",
+          payload: null,
+        };
         setOutputs([...newOutputs]);
       }
       setProgressPercent(Math.round(((i + 1) / platforms.length) * 100));
@@ -569,29 +613,41 @@ const DataCollection = () => {
           <div>
             <div className={`text-[12px] font-semibold mb-2.5 ${mutedCls}`}>Collector Outputs ({platforms.length})</div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {outputs.map((output, idx) => {
-                const hasData =
-                  output &&
-                  output !== "Waiting..." &&
-                  output !== "Skipped" &&
-                  !output.includes("No data") &&
-                  !output.includes("Error");
+              {outputs.map((entry, idx) => {
+                const st = entry?.state || "idle";
+                const rawJson = entry?.payload ? JSON.stringify(entry.payload, null, 2) : "";
+                const canExport = Boolean(rawJson) && (st === "ok" || st === "partial");
+                const badgeMap = {
+                  ok: { label: "collected", cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" },
+                  partial: { label: "partial", cls: "border-blue-500/30 bg-blue-500/10 text-blue-400" },
+                  running: { label: "running", cls: "border-blue-500/30 bg-blue-500/10 text-blue-400" },
+                  requires_api_key: { label: "optional key", cls: "border-amber-500/30 bg-amber-500/10 text-amber-400" },
+                  rate_limited: { label: "rate limited", cls: "border-amber-500/30 bg-amber-500/10 text-amber-400" },
+                  no_results: { label: "no match", cls: `${borderCls} ${mutedCls}` },
+                  skipped: { label: "skipped", cls: `${borderCls} ${mutedCls}` },
+                  unavailable: { label: "unavailable", cls: "border-red-500/30 bg-red-500/10 text-red-400" },
+                  idle: { label: "idle", cls: `${borderCls} ${mutedCls}` },
+                };
+                const badge = badgeMap[st] || badgeMap.idle;
                 return (
-                  <div key={idx} className="app-surface rounded-lg overflow-hidden flex flex-col h-44">
+                  <div key={idx} className="app-surface rounded-lg overflow-hidden flex flex-col h-48">
                     <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0 ${borderCls}`}>
                       <span className="text-[12px] font-medium truncate">{platforms[idx]}</span>
                       <div className="flex items-center gap-1.5">
-                        {hasData ? (
+                        <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                        {canExport && (
                           <>
                             <button
-                              onClick={() => navigator.clipboard?.writeText(output)}
+                              onClick={() => navigator.clipboard?.writeText(rawJson)}
                               className={`h-6 px-2 rounded border text-[10.5px] cursor-pointer ${secondaryBtnCls}`}
                             >
                               Copy
                             </button>
                             <button
                               onClick={() => {
-                                const blob = new Blob([output], { type: "application/json" });
+                                const blob = new Blob([rawJson], { type: "application/json" });
                                 const url = URL.createObjectURL(blob);
                                 const a = document.createElement("a");
                                 a.href = url;
@@ -604,16 +660,44 @@ const DataCollection = () => {
                               JSON
                             </button>
                           </>
-                        ) : (
-                          <span className={`text-[10.5px] font-mono ${mutedCls}`}>
-                            {output === "Skipped" ? "skipped" : output === "Waiting..." ? "idle" : "empty"}
-                          </span>
                         )}
                       </div>
                     </div>
-                    <pre className={`p-3 text-[11px] font-mono overflow-auto flex-1 whitespace-pre-wrap break-words ${mutedCls}`}>
-                      {output}
-                    </pre>
+                    <div className="flex-1 overflow-auto flex flex-col">
+                      {entry?.notice && (
+                        <div
+                          className={`px-3 py-2 text-[11.5px] border-b leading-snug ${
+                            st === "unavailable"
+                              ? "border-red-500/20 bg-red-500/10 text-red-400"
+                              : st === "rate_limited" || st === "requires_api_key"
+                                ? "border-amber-500/20 bg-amber-500/10 text-amber-300"
+                                : st === "partial"
+                                  ? "border-blue-500/20 bg-blue-500/10 text-blue-300"
+                                  : `${borderCls} ${mutedCls}`
+                          }`}
+                        >
+                          <span>{entry.notice}</span>
+                          {st === "requires_api_key" && (
+                            <button
+                              type="button"
+                              onClick={() => navigate("/settings")}
+                              className="ml-1.5 underline font-medium cursor-pointer"
+                            >
+                              Open Settings
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {rawJson ? (
+                        <pre className={`p-3 text-[11px] font-mono overflow-auto flex-1 whitespace-pre-wrap break-words ${mutedCls}`}>
+                          {rawJson}
+                        </pre>
+                      ) : !entry?.notice ? (
+                        <div className={`p-3 text-[11.5px] font-mono ${mutedCls}`}>
+                          {st === "idle" ? "Waiting..." : "No output"}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 );
               })}

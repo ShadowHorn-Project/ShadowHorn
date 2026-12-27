@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import logging
 import asyncio
 import nest_asyncio
 import datetime
@@ -10,6 +11,7 @@ from pathlib import Path
 from flask import Flask, request, jsonify, make_response, Response
 from flask_cors import CORS
 from db import get_mongo_client
+from storage_utils import safe_write_json, sanitize_filename_part
 
 # -----------------------------
 # OSINT Collectors
@@ -130,10 +132,18 @@ collections = {
 }
 
 # -----------------------------
-# OSINT Results Folder
+# OSINT Results Folder (resolved lazily via storage_utils)
 # -----------------------------
 OSINT_RESULTS_DIR = Path("osint_results")
-OSINT_RESULTS_DIR.mkdir(exist_ok=True)
+
+
+@app.errorhandler(500)
+def handle_internal_error(exc):
+    logging.exception("Unhandled backend exception: %s", exc)
+    return jsonify({
+        "status": "error",
+        "error": "An unexpected server error occurred. Check backend logs for details.",
+    }), 500
 
 
 def sanitize_identifier(identifier: str) -> str:
@@ -258,14 +268,14 @@ def get_saved_keys():
 # -----------------------------
 def save_platform_json(identifier, platform, data):
     timestamp = int(datetime.datetime.utcnow().timestamp())
-    file_path = OSINT_RESULTS_DIR / f"{identifier}_{platform}_{timestamp}.json"
-    try:
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
-        print(f"Saved {platform} JSON for {identifier} at {file_path}")
-    except Exception as e:
-        print(f"Failed to save {platform} JSON: {e}")
-    return file_path
+    safe_ident = sanitize_filename_part(identifier, fallback="target")
+    safe_plat = sanitize_filename_part(platform, fallback="collector")
+    return safe_write_json(
+        f"{safe_ident}_{safe_plat}_{timestamp}.json",
+        data,
+        primary_dir=str(OSINT_RESULTS_DIR),
+        indent=2,
+    )
 
 # -----------------------------
 # Async OSINT Collector
@@ -306,32 +316,55 @@ async def collect_async(username, full_name, keyword, selected_platforms, api_ke
         try:
             res = await asyncio.to_thread(func)
             results[platform_name] = res
-        except Exception as e:
-            results[platform_name] = {"error": str(e)}
-            print(f"{platform_name} collector error: {e}")
+        except Exception:
+            logging.exception("%s collector failed", platform_name)
+            results[platform_name] = {
+                "status": "unavailable",
+                "notice": f"{platform_name} collector is temporarily unavailable. Check backend logs for details.",
+            }
 
-    # Username Hunter (120+ platforms, async, zero API keys)
+    # Username Hunter (454+ platforms, async, zero API keys)
     uh_user = get_username_for("Username Hunter")
-    if uh_user and ("Username Hunter" in selected_platforms or not selected_platforms):
-        async def hunter_task(u=uh_user):
-            try:
-                results["Username Hunter"] = await hunt_username_async(u)
-            except Exception as e:
-                results["Username Hunter"] = {"error": str(e)}
-        tasks.append(hunter_task())
+    if "Username Hunter" in selected_platforms or not selected_platforms:
+        if uh_user:
+            async def hunter_task(u=uh_user):
+                try:
+                    results["Username Hunter"] = await hunt_username_async(u)
+                except Exception:
+                    logging.exception("Username Hunter collector failed")
+                    results["Username Hunter"] = {
+                        "status": "unavailable",
+                        "notice": "Username Hunter temporarily failed. Please retry.",
+                    }
+            tasks.append(hunter_task())
+        elif selected_platforms:
+            results["Username Hunter"] = {
+                "status": "skipped",
+                "notice": "Requires a username input.",
+            }
 
     # Email Intel (DNS MX/SPF/DMARC, Gravatar, PGP, XposedOrNot, GitHub, HudsonRock)
     target_email = (email or "").strip()
     if not target_email and "@" in (identifier or ""):
         target_email = identifier.strip()
-    if target_email and ("Email Intel" in selected_platforms or not selected_platforms):
-        gh_tok = api_keys.get("github", "")
-        async def email_task(em=target_email, tok=gh_tok):
-            try:
-                results["Email Intel"] = await analyze_email_async(em, github_token=tok)
-            except Exception as e:
-                results["Email Intel"] = {"error": str(e)}
-        tasks.append(email_task())
+    if "Email Intel" in selected_platforms or not selected_platforms:
+        if target_email:
+            gh_tok = api_keys.get("github", "")
+            async def email_task(em=target_email, tok=gh_tok):
+                try:
+                    results["Email Intel"] = await analyze_email_async(em, github_token=tok)
+                except Exception:
+                    logging.exception("Email Intel collector failed")
+                    results["Email Intel"] = {
+                        "status": "unavailable",
+                        "notice": "Email Intel temporarily failed. Please retry.",
+                    }
+            tasks.append(email_task())
+        elif selected_platforms:
+            results["Email Intel"] = {
+                "status": "skipped",
+                "notice": "Requires an email address input.",
+            }
 
     # Domain Recon (DNS DoH, crt.sh subdomains, RDAP, Shodan InternetDB, TLS, HTTP headers)
     recon_input = (domain or "").strip()
@@ -340,90 +373,139 @@ async def collect_async(username, full_name, keyword, selected_platforms, api_ke
         # Only auto-recon custom/organization domains from email (skip generic consumer webmail)
         if email_dom not in {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com"}:
             recon_input = email_dom
-    if recon_input and ("Domain Recon" in selected_platforms or not selected_platforms):
-        async def domain_task(tgt=recon_input):
-            try:
-                results["Domain Recon"] = await recon_target_async(tgt)
-            except Exception as e:
-                results["Domain Recon"] = {"error": str(e)}
-        tasks.append(domain_task())
+    if "Domain Recon" in selected_platforms or not selected_platforms:
+        if recon_input:
+            async def domain_task(tgt=recon_input):
+                try:
+                    results["Domain Recon"] = await recon_target_async(tgt)
+                except Exception:
+                    logging.exception("Domain Recon collector failed")
+                    results["Domain Recon"] = {
+                        "status": "unavailable",
+                        "notice": "Domain Recon temporarily failed. Please retry.",
+                    }
+            tasks.append(domain_task())
+        elif selected_platforms:
+            results["Domain Recon"] = {
+                "status": "skipped",
+                "notice": "Requires a domain or IP address input.",
+            }
 
     # GitHub (works keyless via public API; uses token when configured for higher limits)
     gh_user = get_username_for("GitHub")
-    if gh_user and ("GitHub" in selected_platforms or not selected_platforms):
-        token = api_keys.get("github", "")
-        tasks.append(run_sync(
-            "GitHub",
-            lambda u=gh_user, t=token: github_osint(u, t)
-        ))
+    if "GitHub" in selected_platforms or not selected_platforms:
+        if gh_user:
+            token = api_keys.get("github", "")
+            tasks.append(run_sync(
+                "GitHub",
+                lambda u=gh_user, t=token: github_osint(u, t)
+            ))
+        elif selected_platforms:
+            results["GitHub"] = {"status": "skipped", "notice": "Requires a username input."}
 
-    # Twitter
+    # Twitter (optional API key)
     tw_user = get_username_for("Twitter")
-    if tw_user and ("Twitter" in selected_platforms or not selected_platforms):
+    if "Twitter" in selected_platforms or not selected_platforms:
         token = api_keys.get("twitter", "")
-        tasks.append(run_sync(
-            "Twitter",
-            lambda u=tw_user: twitter_osint(u, token) if token else {"error": "Twitter token missing"}
-        ))
+        if not token:
+            results["Twitter"] = {
+                "status": "requires_api_key",
+                "notice": "Optional Twitter/X Bearer token not configured. Add it in Settings -> API Keys to enable.",
+            }
+        elif tw_user:
+            tasks.append(run_sync("Twitter", lambda u=tw_user, t=token: twitter_osint(u, t)))
+        elif selected_platforms:
+            results["Twitter"] = {"status": "skipped", "notice": "Requires a username input."}
 
     # Reddit
     rd_user = get_username_for("Reddit")
-    if rd_user and ("Reddit" in selected_platforms or not selected_platforms):
-        tasks.append(run_sync("Reddit", lambda u=rd_user: reddit_osint(u)))
+    if "Reddit" in selected_platforms or not selected_platforms:
+        if rd_user:
+            tasks.append(run_sync("Reddit", lambda u=rd_user: reddit_osint(u)))
+        elif selected_platforms:
+            results["Reddit"] = {"status": "skipped", "notice": "Requires a username input."}
 
     # Medium (supports either explicit Medium username or discovery via full name)
     md_user = get_username_for("Medium")
-    if (md_user or full_name) and ("Medium" in selected_platforms or not selected_platforms):
-        tasks.append(run_sync("Medium", lambda u=md_user: medium_osint(username=u, full_name=full_name)))
+    if "Medium" in selected_platforms or not selected_platforms:
+        if md_user or full_name:
+            tasks.append(run_sync("Medium", lambda u=md_user: medium_osint(username=u, full_name=full_name)))
+        elif selected_platforms:
+            results["Medium"] = {"status": "skipped", "notice": "Requires a username or full name input."}
 
     # StackOverflow
     so_user = get_username_for("StackOverflow")
-    if so_user and ("StackOverflow" in selected_platforms or not selected_platforms):
-        tasks.append(run_sync("StackOverflow", lambda u=so_user: stackoverflow_osint(u)))
+    if "StackOverflow" in selected_platforms or not selected_platforms:
+        if so_user:
+            tasks.append(run_sync("StackOverflow", lambda u=so_user: stackoverflow_osint(u)))
+        elif selected_platforms:
+            results["StackOverflow"] = {"status": "skipped", "notice": "Requires a username input."}
 
     # Snapchat
     sc_user = get_username_for("Snapchat")
-    if sc_user and ("Snapchat" in selected_platforms or not selected_platforms):
-        tasks.append(run_sync(
-            "Snapchat",
-            lambda u=sc_user: snapchat_osint(u, str(OSINT_RESULTS_DIR))
-        ))
+    if "Snapchat" in selected_platforms or not selected_platforms:
+        if sc_user:
+            tasks.append(run_sync(
+                "Snapchat",
+                lambda u=sc_user: snapchat_osint(u, str(OSINT_RESULTS_DIR))
+            ))
+        elif selected_platforms:
+            results["Snapchat"] = {"status": "skipped", "notice": "Requires a username input."}
 
-    # BreachDirectory
+    # BreachDirectory (optional RapidAPI key)
     bd_user = get_username_for("BreachDirectory") or identifier
-    if bd_user and ("BreachDirectory" in selected_platforms or not selected_platforms):
+    if "BreachDirectory" in selected_platforms or not selected_platforms:
         bd_key = api_keys.get("breachDirectory", "")
-        tasks.append(run_sync(
-            "BreachDirectory",
-            lambda u=bd_user: fetch_breachdirectory(u, bd_key) if bd_key else {"error": "BreachDirectory token missing"}
-        ))
+        if not bd_key:
+            results["BreachDirectory"] = {
+                "status": "requires_api_key",
+                "notice": "Optional RapidAPI BreachDirectory key not configured. Add it in Settings -> API Keys to enable.",
+            }
+        elif bd_user:
+            tasks.append(run_sync("BreachDirectory", lambda u=bd_user, k=bd_key: fetch_breachdirectory(u, k)))
+        elif selected_platforms:
+            results["BreachDirectory"] = {"status": "skipped", "notice": "Requires a username or email input."}
 
     # Compromise Check
     cc_user = get_username_for("Compromise Check") or identifier
-    if cc_user and ("Compromise Check" in selected_platforms or not selected_platforms):
-        tasks.append(run_sync("Compromise Check", lambda u=cc_user: compromise_osint(u)))
+    if "Compromise Check" in selected_platforms or not selected_platforms:
+        if cc_user:
+            tasks.append(run_sync("Compromise Check", lambda u=cc_user: compromise_osint(u)))
+        elif selected_platforms:
+            results["Compromise Check"] = {"status": "skipped", "notice": "Requires a username or email input."}
 
     # ProfileOSINT (async)
-    if full_name and ("ProfileOSINT" in selected_platforms or not selected_platforms):
-        async def profile_task():
+    profile_query = full_name or username or email
+    if profile_query and ("ProfileOSINT" in selected_platforms or not selected_platforms):
+        async def profile_task(q=profile_query):
             try:
                 tool = ProfileOSINT()
-                filepath = await tool.collect_osint(full_name, keyword)
-                with open(filepath, "r", encoding="utf-8") as f:
-                    results["ProfileOSINT"] = json.load(f)
-                    if mode == "self" and prompt:
-                        results["ProfileOSINT"]["notes"] = f"Self-defined correlation applied with prompt: {prompt}"
-            except Exception as e:
-                results["ProfileOSINT"] = {"error": str(e)}
-                print(f"ProfileOSINT error: {e}")
+                payload = await tool.collect_osint_data(q, keyword)
+                if mode == "self" and prompt:
+                    payload["notes"] = f"Self-defined correlation applied with prompt: {prompt}"
+                results["ProfileOSINT"] = payload
+            except Exception:
+                logging.exception("ProfileOSINT collector failed")
+                results["ProfileOSINT"] = {
+                    "status": "unavailable",
+                    "notice": "ProfileOSINT search is temporarily unavailable.",
+                }
         tasks.append(profile_task())
 
-    # Search Engines
-    if full_name and ("Search Engines" in selected_platforms or not selected_platforms):
-        tasks.append(run_sync(
-            "Search Engines",
-            lambda: collect_osint_sync(full_name, keyword)
-        ))
+    # Search Engines (works with full_name, username, email, domain, or keyword)
+    search_seed = full_name or username or email or domain or keyword
+    search_kw = keyword if search_seed != keyword else ""
+    if "Search Engines" in selected_platforms or not selected_platforms:
+        if search_seed:
+            tasks.append(run_sync(
+                "Search Engines",
+                lambda q=search_seed, kw=search_kw: collect_osint_sync(q, kw)
+            ))
+        elif selected_platforms:
+            results["Search Engines"] = {
+                "status": "skipped",
+                "notice": "Requires a name, username, email, domain, or keyword.",
+            }
 
     await asyncio.gather(*tasks)
     return results

@@ -1,247 +1,52 @@
 <div align="center">
-  <img src="src/assets/README_imgs/githubreadme.png" alt="ShadowHorn Logo" width="70%" />
-  
-  # ShadowHorn
-  
-  **Advanced Open Source Intelligence & Threat Analysis Platform**
-  
-  [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-  [![Python](https://img.shields.io/badge/Python-3.13-blue)](https://www.python.org/)
-  [![React](https://img.shields.io/badge/React-19-cyan)](https://react.dev/)
-  [![Vite](https://img.shields.io/badge/Vite-7-purple)](https://vitejs.dev/)
-  [![MongoDB](https://img.shields.io/badge/MongoDB-7-green)](https://www.mongodb.com/)
-  [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
-  [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?logo=discord&logoColor=white)](https://discord.gg/AxBskSe5Yb)
+  <img src="src/assets/README_imgs/githubreadme.png" alt="ShadowHorn" width="68%" />
 
-  <p align="center">
-    <a href="#-about">About</a> •
-    <a href="#-features">Features</a> •
-    <a href="#-installation">Installation</a> •
-    <a href="#-usage">Usage</a> •
-    <a href="#-api-keys--free-tiers">API Keys</a> •
-    <a href="#-contributing">Contributing</a> •
-    <a href="#-community--support">Community</a>
+  <h1>ShadowHorn</h1>
+
+  <p><strong>Self-hosted OSINT, Attack-Surface Recon, and Cyber Threat Intelligence platform with interactive entity graphs, multi-provider AI analysis, and a fast Go CLI.</strong></p>
+
+  <p>
+    <a href="https://shadowhorn-io.github.io/">Website &amp; Docs</a> &middot;
+    <a href="#quick-start">Quick Start</a> &middot;
+    <a href="#capabilities">Capabilities</a> &middot;
+    <a href="#cli-reference">CLI</a> &middot;
+    <a href="#optional-api-keys">API Keys</a> &middot;
+    <a href="#testing">Testing</a> &middot;
+    <a href="https://discord.gg/AxBskSe5Yb">Discord</a>
+  </p>
+
+  <p>
+    <a href="https://github.com/ShadowHorn-io/ShadowHorn/releases"><img src="https://img.shields.io/github/v/release/ShadowHorn-io/ShadowHorn?color=18181b&label=release" alt="Latest Release" /></a>
+    <a href="https://github.com/ShadowHorn-io/ShadowHorn/actions/workflows/ci.yml"><img src="https://github.com/ShadowHorn-io/ShadowHorn/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/license-MIT-18181b" alt="MIT License" /></a>
+    <a href="https://discord.gg/AxBskSe5Yb"><img src="https://img.shields.io/badge/Discord-Shadow%20HNR-5865F2" alt="Discord" /></a>
   </p>
 </div>
 
 ---
 
-## 🛡️ About
+## Overview
 
-**ShadowHorn** is a next-generation OSINT (Open Source Intelligence) platform designed for security researchers, investigators, and threat analysts. It combines powerful data collectors with correlation to uncover hidden connections across the digital landscape.
+Most open-source intelligence workflows fragment across half a dozen terminal scripts, browser tabs, spreadsheets, and separate threat-intel portals. **ShadowHorn** puts the full investigation loop in one self-hosted stack:
 
-Built with a modern **React** frontend and a robust **Python Flask** backend, ShadowHorn provides a seamless experience for gathering, analyzing, and visualizing intelligence data from multiple sources including social media, code repositories, and breach databases.
+- **Keyless recon out of the box** — 454-site username enumeration (94 JSON API-backed), email posture & breach intelligence, and passive/active domain attack-surface recon run immediately with zero API keys.
+- **One persistent dossier per target** — the Unified Target Profiler correlates handles, emails, domains, IPs, and CVEs into an editable profile with analyst notes, tags, manual artifacts, and incremental re-enrichment.
+- **Interactive vector-logo entity graphs** — Cytoscape-powered Tree/Sub-Tree and Force graphs with 25+ platform logos, collapsible category groups, live pivot transforms, and persistent Graph Cases.
+- **Multi-provider AI analyst** — bring your own key for Google Gemini, Anthropic Claude, OpenAI, DeepSeek, or OpenRouter (or build with offline local FLAN) to generate executive briefs, attack paths, inferred edges, and next-step pivots.
+- **SOC-ready Cyber Threat Intelligence (CTI)** — multi-feed IOC enrichment (VirusTotal, Shodan, AbuseIPDB, AlienVault OTX, abuse.ch, CISA KEV + EPSS, NVD/CVE) with unified 0–100 risk scoring, STIX 2.1, CSV, and PDF exports.
+- **Single-binary Go CLI** — install once, launch the stack with `shadowhorn`, and run terminal scans (`shadowhorn scan <target> --open`) straight into the web graph.
 
-ShadowHorn itself is completely free to use, and its core data collection and correlation pipeline is built around free‑tier APIs. You can go from first collection to correlation without paying for external services (optional breach‑directory lookups can use provider billing if you choose to enable them).
-
-<div align="center" style="background:white; padding:12px; border-radius:8px; margin: 20px 0;">
-  <img src="src/assets/README_imgs/Workflow.png" alt="ShadowHorn Workflow" width="80%" />
+<div align="center">
+  <img src="src/assets/README_imgs/Workflow.png" alt="ShadowHorn Investigation Architecture" width="82%" />
 </div>
-
-<div align="center" style="margin: 24px 0;">
-  <h3>▶️ Installation & Basic Usage Video</h3>
-  <a href="https://www.youtube.com/watch?v=SGoNOTvT9C0" target="_blank">
-    <img src="https://img.youtube.com/vi/SGoNOTvT9C0/0.jpg" alt="Watch the video" width="600"/>
-  </a>
-  <p>Click the image above to watch the installation and basic usage guide for ShadowHorn.</p>
-</div>
-
-
-### 🌐 OSINT Data Sources
-
-ShadowHorn collects OSINT from 8 platforms:
-
-<p align="center">
-  <img src="src/assets/icons/github.png" alt="GitHub" width="52" style="border-radius: 999px; margin: 4px;" />
-  <img src="src/assets/icons/twitter.png" alt="Twitter" width="52" style="border-radius: 999px; margin: 4px;" />
-  <img src="src/assets/icons/reddit.png" alt="Reddit" width="52" style="border-radius: 999px; margin: 4px;" />
-  <img src="src/assets/icons/medium.png" alt="Medium" width="52" style="border-radius: 999px; margin: 4px;" />
-  <img src="src/assets/icons/stack-overflow.png" alt="StackOverflow" width="52" style="border-radius: 999px; margin: 4px;" />
-  <img src="src/assets/icons/snapchat.png" alt="Snapchat" width="52" style="border-radius: 999px; margin: 4px;" />
-  <img src="src/assets/icons/duckduckgo.png" alt="DuckDuckGo" width="52" style="border-radius: 999px; margin: 4px;" />
-  <img src="src/assets/icons/breachDirectory.png" alt="BreachDirectory" width="52" style="border-radius: 999px; margin: 4px;" />
-</p>
-
-- **GitHub** – repositories, stars, followers, activity.
-- **Twitter/X** – profile metadata and recent tweets.
-- **Reddit** – posts, comments, and karma.
-- **Medium** – articles and author profiles.
-- **StackOverflow** – questions, answers, and reputation.
-- **Snapchat** – public profile metadata.
-- **Search Engines (DuckDuckGo)** – extra links and OSINT context.
-- **BreachDirectory & Compromise Check** – breach indicators and credential exposure.
-
-### 🛡️ Threat Intelligence Sources
-
-ShadowHorn queries 6 CTI sources for IOC lookups (IPs, domains, URLs, hashes, CVEs):
-
-<p align="center">
-  <img src="src/assets/README_imgs/virustotal.png" alt="VirusTotal" width="48" style="margin: 4px;" />
-  <img src="src/assets/README_imgs/shodan.png" alt="Shodan" width="48" style="margin: 4px;" />
-  <img src="src/assets/README_imgs/abuseipdb.png" alt="AbuseIPDB" width="48" style="margin: 4px;" />
-  <img src="src/assets/README_imgs/alienvault.png" alt="AlienVault OTX" width="48" style="margin: 4px;" />
-  <img src="src/assets/README_imgs/abusech.png" alt="abuse.ch" width="48" style="margin: 4px;" />
-  <img src="src/assets/README_imgs/nvd.png" alt="NVD" width="48" style="margin: 4px;" />
-</p>
-
-- **VirusTotal** – malware detection, URL scanning, file hash reputation (60+ AV engines).
-- **Shodan** – open ports, services, vulnerabilities, geolocation for IPs and domains.
-- **AbuseIPDB** – IP abuse reports, confidence scores, ISP/geolocation data.
-- **AlienVault OTX** – threat pulses, malware associations, community-sourced intelligence.
-- **abuse.ch (ThreatFox + URLhaus + MalwareBazaar)** – malware families, malicious URLs, and file samples.
-- **NVD / CVE** – vulnerability details, CVSS scores, and affected products.
-
-## 🚀 Features
-
-ShadowHorn is organized into intuitive modules to streamline your intelligence workflow:
-
-### 📊 Dashboard
-The command center of your operations. View real-time system status, active collectors, database statistics, and recent activity logs. Get a high-level overview of your current investigation targets.
-
-![Dashboard Screenshot](src/assets/README_imgs/Dashboard.png)
-
-### 📡 Data Collection
-A powerful suite of collectors to gather raw intelligence from a single subject (username / email / full name).
-
-**What it collects**
-- **Social Media**: Snapchat, Twitter/X, Reddit, LinkedIn.
-- **Code Repositories**: GitHub user and repository analysis.
-- **Search Engines**: DuckDuckGo and Google‑style dorks.
-- **Breach Data**: Integration with breach directory and compromise‑check APIs.
-
-**How to use it best**
-- Use **Complete Profiling** when you want all platforms; use **Selective Profiling** when you only care about a few.
-- If you only know a **username**, paste it into **Username**, and (optionally) reuse it in **Fullname** and **Keyword** so search engines and Medium have input.
-- If you have email, full name, and keywords, fill **all fields** – collectors will use everything you provide.
-- For different handles per platform, use query syntax in **Username**, e.g. `generic=main;github=ghuser;snapchat=scuser`.
-
-*Collectors support multi‑threading and proxy‑friendly operation for stealthier runs.*
-
-**Collection views**
-
-![Complete Profiling](src/assets/README_imgs/CollectionComplete.png)
-![Selective Profiling](src/assets/README_imgs/CollectionSelective.png)
-
-### 🧠 Data Correlation
-The brain of ShadowHorn.
-- **Analysis**: Uses OpenRouter/OpenAI models or a local FLAN model to analyze patterns in collected data.
-- **Identity Resolution**: Correlates usernames, emails, and aliases across different platforms.
-- **Deep Clean Mode**: Advanced filtering to remove noise and false positives.
-
-**Correlation models (via OpenRouter, configurable in Settings):**
-
-| Model | Provider | Cost | Best For |
-|-------|----------|------|----------|
-| DeepSeek V3.1 Nex N1 | Nex AGI | Free | Agent workflows, coding, tooling |
-| DeepSeek R1T2 Chimera | TNG | Free | Long-context deep reasoning |
-| DeepSeek R1T Chimera | TNG | Free | Balanced general-purpose analysis |
-| DeepSeek R1 0528 | DeepSeek | Free | High-reasoning with open chain-of-thought |
-| gpt-oss-120b | OpenAI | Free | Heavy reasoning (MoE, H100-class) |
-| gpt-oss-20b | OpenAI | Free | Lower-latency, single-GPU deployments |
-
-These models are selectable in the UI on the Data Correlation page before running analysis. If you don't want to use OpenRouter at all, you can use the **local FLAN model** for offline correlation (see [Installation](#-installation)).
-
-![Data Correlation Screenshot](src/assets/README_imgs/DataCorrelation.png)
-
-### 🔍 Data Preview
-Lightweight viewer for what has been collected and correlated.
-- Inspect raw OSINT JSON per platform.
-- Inspect the correlation document that feeds Reports and Node Visualization.
-
-![Data Preview Screenshot](src/assets/README_imgs/DataPreview.png)
-
-### 🛡️ Threat Intelligence (CTI)
-Full-featured IOC lookup and investigation system.
-- **Multi-Source Lookup**: Analyze IPs, domains, URLs, file hashes, and CVEs across VirusTotal, Shodan, AbuseIPDB, AlienVault OTX, abuse.ch, and NVD simultaneously.
-- **Investigation System**: Create investigations (cases) to group related IOC lookups together for organized threat tracking.
-- **Aggregated Scoring**: Unified threat score (0–100) with severity classification (Critical/High/Medium/Low/Clean).
-- **CVE Search**: Search the NVD database for vulnerabilities by keyword.
-- **Threat Feeds**: Real-time feeds from ThreatFox and MalwareBazaar.
-
-![Threat Intelligence Screenshot](src/assets/README_imgs/ThreatIntel.png)
-
-### 🕸️ Node Visualization
-Interactive graph visualization powered by Cytoscape with dual OSINT/CTI modes.
-- **OSINT Mode**: See connections between profiles, emails, and domains with platform icons.
-- **CTI Mode**: Hierarchical threat intelligence graph showing IOC types, severity groups, and individual indicators.
-- **Investigation Scope**: Select a specific investigation or view all IOC lookups globally.
-- **Interactive Graph**: Drag, zoom, click nodes for detailed info panels.
-
-![Node Visualization Screenshot](src/assets/README_imgs/NodeVisualization.png)
-
-### 📝 Intelligence Reports
-Generate professional-grade reports for stakeholders — both OSINT and CTI.
-- **OSINT Reports**: Automated narratives, threat assessment, and executive summaries per profile.
-- **CTI Investigation Reports**: Multi-IOC reports scoped to an investigation with severity distribution, top threats, and recommendations.
-- **CTI IOC Deep-Dive**: Single-IOC analysis with source-by-source breakdown and actionable recommendations.
-- **Export**: Download as high-quality dark-themed PDF or JSON.
-
-![Intelligence Reports Screenshot](src/assets/README_imgs/Reports.png)
-
-### 💾 Data Management
-Full visibility and control over all stored data.
-- **Live Dashboard**: Real-time counts for OSINT records, correlations, files, TI lookups, investigations, and CVE caches.
-- **Selective Deletion**: Per-source OSINT cleanup, per-investigation CTI deletion, individual IOC removal.
-- **Profile Scoping**: Delete data for a specific profile or globally.
-- **Danger Zone**: Protected full-reset with confirmation safeguard.
-
-![Data Management Screenshot](src/assets/README_imgs/DataManagement.png)
-
-### ⚙️ Settings
-Configure your environment.
-- **API Keys**: Manage keys for OpenRouter, Twitter, GitHub, BreachDirectory, VirusTotal, Shodan, AbuseIPDB, and AlienVault OTX.
-- **Theme**: Toggle between dark and light themes.
-
-![API Settings Screenshot](src/assets/README_imgs/ApiSetting.png)
 
 ---
 
-## 🔑 API Keys & Free Tiers
+## Quick Start
 
-ShadowHorn is designed to work entirely on **free API tiers**. Only BreachDirectory requires a paid subscription — everything else is free.
+### Option 1: ShadowHorn CLI (Recommended)
 
-### OSINT APIs
-
-| API | Cost | Required? | What It Does |
-|-----|------|-----------|-------------|
-| **GitHub** | Free | Recommended | Collect repositories, stars, followers, activity |
-| **Twitter/X** | Free tier | Optional | Read public tweets and profile metadata |
-| **OpenRouter** | Free tier | Recommended | AI correlation and report narratives (6 free models) |
-| **BreachDirectory** | Paid (RapidAPI) | Optional | Breach lookups and credential exposure checks |
-
-### Threat Intelligence APIs
-
-| API | Cost | Free Tier Limit | Requests per IOC Lookup | Required? |
-|-----|------|-----------------|------------------------|-----------|
-| **VirusTotal** | Free | 500 lookups/day, 4/min | 1–3 per IOC | Recommended |
-| **Shodan** | Free | 1 credit/month (query); scan credits | 1 per IOC | Recommended |
-| **AbuseIPDB** | Free | 1,000 checks/day | 1 per IP | Recommended |
-| **AlienVault OTX** | Free | 10,000 requests/day | 1–3 per IOC | Recommended |
-| **abuse.ch** | Free | Unlimited (public API) | 2 per IOC | No key needed |
-| **NVD / CVE** | Free | ~50 req/30s (no key) | 1 per CVE | No key needed |
-
-> **Can you use ShadowHorn completely free?** Yes. abuse.ch and NVD require **no API key at all**. The other four CTI sources offer generous free tiers. A typical investigation with 20–30 IOC lookups stays well within free limits. For casual use you will never hit a paywall.
-
-### How to get each key
-
-- **GitHub**: Sign in to GitHub → **Settings → Developer settings → Personal access tokens** → create a token (read-only scope is enough).
-- **Twitter/X**: Visit [developer.twitter.com](https://developer.twitter.com) → create a **Project & App** → copy the **Bearer Token** from Keys & Tokens tab.
-- **OpenRouter**: Go to [openrouter.ai](https://openrouter.ai) → sign in → **API Keys** → create a new key. Video walkthrough: [youtu.be/Azkyhcxc1cE](https://youtu.be/Azkyhcxc1cE?si=uhW1wIuEiNxEW_c6).
-- **BreachDirectory**: Open the BreachDirectory listing on [RapidAPI](https://rapidapi.com/rohan-patra/api/breachdirectory) → subscribe to a plan → copy your **X-RapidAPI-Key**.
-- **VirusTotal**: Go to [virustotal.com](https://www.virustotal.com) → sign up (free) → **API Key** section in your profile.
-- **Shodan**: Go to [shodan.io](https://www.shodan.io) → create a free account → **My Account → API Key**.
-- **AbuseIPDB**: Go to [abuseipdb.com](https://www.abuseipdb.com) → sign up (free) → **API** tab → create a key.
-- **AlienVault OTX**: Go to [otx.alienvault.com](https://otx.alienvault.com) → sign up (free) → **Settings → API Key**.
-
-All keys are configured from **Settings → API Key Configuration** in the UI and stored in MongoDB.
-
----
-
-## 💻 Installation
-
-### Quick Install — ShadowHorn CLI (Recommended)
-
-Install the standalone `shadowhorn` CLI once (no `git clone`, Python, or Node required on your host — only [Docker](https://docs.docker.com/get-docker/)), then run **`shadowhorn`**:
+Requires only [Docker](https://docs.docker.com/get-docker/) (on Linux/Kali, the CLI also offers guided Docker & Compose v2 setup if missing).
 
 **Linux / macOS:**
 ```bash
@@ -255,334 +60,186 @@ irm https://raw.githubusercontent.com/ShadowHorn-io/ShadowHorn/main/scripts/inst
 shadowhorn
 ```
 
-**Or build the CLI from source (Go 1.23+):**
+On first run, `shadowhorn` runs a short setup wizard, generates a unique `JWT_SECRET` and initial admin password in `~/.shadowhorn/`, starts the containers, waits for `/api/health`, and opens `http://127.0.0.1:8080`.
+
+Once running, you can scan targets directly from your terminal:
+
 ```bash
-go install github.com/ShadowHorn-io/ShadowHorn/cli/cmd/shadowhorn@latest
-shadowhorn
+# Scan a username across 454+ platforms and open the interactive Tree Graph
+shadowhorn scan torvalds --open
+
+# Scan a domain or email and output raw JSON for scripting
+shadowhorn scan scanme.nmap.org --json
+
+# Run a full Unified Target Profile and open its linked Graph Case
+shadowhorn profile security@example.com --open
 ```
 
-**What happens when you type `shadowhorn`:**
-1. **First run:** launches a one-time setup wizard (choose port/bind address, generates a unique `JWT_SECRET` and random initial admin password stored in `~/.shadowhorn/`), pulls pre-built `ghcr.io/shadowhorn-io` containers, waits for `/api/health`, prints your credentials, and opens `http://127.0.0.1:8080`.
-2. **Every run after that:** starts ShadowHorn (or prints live status if already running) in seconds.
+### Option 2: Docker Compose (From Source)
 
-**Useful CLI Commands:**
+```bash
+git clone https://github.com/ShadowHorn-io/ShadowHorn.git
+cd ShadowHorn
+docker compose up -d --build
+```
 
-| Command | Description |
-|---------|-------------|
-| `shadowhorn` | Smart launch (first-time setup wizard, or start & open UI) |
-| `shadowhorn status` | Live container status, health check, and URLs |
-| `shadowhorn stop` / `restart` | Stop or restart services (preserves all MongoDB & OSINT data) |
-| `shadowhorn doctor` | Diagnose Docker, Compose, ports, config, and backend health |
-| `shadowhorn logs [backend\|frontend\|mongo] -f` | Follow service logs |
-| `shadowhorn creds [--reveal]` / `creds reset` | View login details or rotate admin password |
-| `shadowhorn config show` / `config set port 9090` | Inspect or change deployment settings |
-| `shadowhorn upgrade` | Pull latest container images without touching your data |
-| `shadowhorn reset` | Stop services and wipe database volumes (with confirmation) |
+Open `http://localhost:8080`. Default Compose credentials are `shadowhorn` / `ShadowHorn@2026` (password rotation is enforced on first sign-in).
 
 ---
 
-### Docker Compose (From Source)
+## Capabilities
 
-If you prefer cloning the repository and building images locally:
+### 1. Recon Suite (Zero API Keys Required)
 
-**Prerequisites:** [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/)
+| Module | What It Collects |
+| --- | --- |
+| **Username Engine** | Async enumeration across **454 sites (94 JSON API-backed)** with false-positive filtering (audited weekly via GitHub Actions), bio/avatar/location extraction, website & social link mining, and GitHub commit email discovery. |
+| **Email Intelligence** | MX/SPF/DMARC DNS posture, mail provider detection, Gravatar profile/linked accounts, OpenPGP keyserver lookup, XposedOrNot breach history, HudsonRock info-stealer check, and GitHub commit attribution. |
+| **Domain & Infrastructure Recon** | DNS-over-HTTPS records + DNSSEC, multi-source passive subdomains (crt.sh, HackerTarget), active HTTP probing & technology stack detection, TLS certificate inspection, HTTP security header grading, RDAP/ASN/BGP ownership, `security.txt`/`robots.txt`/Wayback endpoints, and Shodan InternetDB open ports & CVEs. |
 
-#### Standard Build (OpenRouter only)
+### 2. Unified Target Profiler & Persistent Graph Cases
 
-```bash
-git clone https://github.com/ShadowHorn-io/ShadowHorn.git
-cd ShadowHorn
-docker compose build
-docker compose up -d
+- Enter a username, email, domain, or IP once; ShadowHorn chains the relevant recon engines, deduplicates entities (`www.` normalization, email/domain linking), scores risk, and stores a persistent profile in MongoDB.
+- Edit profiles over time: attach analyst notes, tags, manual artifacts, or re-enrich with new clues (`PATCH` / `POST /enrich`).
+- Promote any profile into a **Graph Case** with one click (`linked_case_id` syncs new nodes idempotently without losing manual layout positions).
+
+### 3. Entity Graph & Vector-Logo Tree Visualization
+
+- Switch between **Tree: Left -> Right**, **Tree: Top -> Down**, and **Force** layouts with orthogonal connectors.
+- Renders crisp inline SVG brand icons for 25+ platforms (GitHub, GitLab, Reddit, X, LinkedIn, Medium, StackOverflow, HackerOne, Keybase, Telegram, etc.) plus typed icons for emails, domains, IPs, ports, CVEs, and breaches.
+- Automatic collapsible category sub-trees (`Accounts (N)`, `Subdomains (N)`, `CVEs (N)`) keep large investigations readable; double-click to collapse/expand, right-click or use the side panel to pivot live, or export to HTML, Markdown, JSON, or PNG.
+
+### 4. Multi-Provider AI Analyst & Correlation
+
+Configure any supported provider under **Settings -> API Keys**:
+
+| Provider | Example Models | Notes |
+| --- | --- | --- |
+| **Google Gemini (Direct)** | `gemini-2.5-flash` | Free tier available via Google AI Studio |
+| **OpenRouter** | Claude, Gemini, GPT-4o Mini, DeepSeek, `openrouter/free` | Single key routes across multiple model families |
+| **Anthropic Claude (Direct)** | `claude-haiku-5.5`, `claude-sonnet-5.6` | Direct Anthropic API key |
+| **OpenAI (Direct)** | `gpt-4o-mini`, `gpt-4.1-mini` | Direct OpenAI API key |
+| **Offline Local FLAN** | `flan-t5-small` | 100% air-gapped via `INSTALL_LOCAL_AI=true` |
+
+In **Entity Graph**, the **AI Analyst** panel produces an executive summary, clickable attack/exposure paths, dashed violet AI-inferred edges, and one-click recommended pivots. In **Data Correlation**, choose between Fast, Deep, Deep Clean (SSE streaming), or Self-Defined prompt modes.
+
+### 5. Threat Intelligence (CTI) & Reporting
+
+- Simultaneous lookups for IPs, domains, URLs, SHA256/SHA1/MD5 hashes, and CVEs across **VirusTotal**, **Shodan** (with keyless InternetDB fallback), **AbuseIPDB**, **AlienVault OTX**, **abuse.ch** (ThreatFox, URLhaus, MalwareBazaar), **CISA KEV + EPSS**, and **NVD/CVE**.
+- Group IOCs into named Investigations, compute aggregated 0–100 threat scores, and export **STIX 2.1 bundles**, **formula-safe CSV**, **JSON**, or **dark-themed PDF reports**.
+
+### 6. Batch Data Collection
+
+Collect and persist raw platform records across 12 sources (`Username Hunter`, `Email Intel`, `Domain Recon`, `GitHub`, `Reddit`, `StackOverflow`, `Compromise Check`, `Medium`, `Twitter`, `Snapchat`, `Search Engines`, `BreachDirectory`) with per-platform alias mapping:
+
+```text
+generic=alice;github=alice-dev;reddit=alice_sec
 ```
 
-Open `http://localhost:8080` in your browser.
+Resilient collectors gracefully handle missing optional keys, upstream rate limits (including automatic public JSON search fallbacks for Search Engines when DuckDuckGo HTML throttles datacenter IPs), and read-only storage mounts without exposing raw tracebacks.
 
-#### Build with Local FLAN (offline correlation)
+---
 
-Includes `torch`, `transformers`, and `sentence-transformers` for local model inference without needing OpenRouter.
+## CLI Reference
+
+| Command | Description |
+| --- | --- |
+| `shadowhorn` | Smart launch (first-time setup wizard, or start & print status) |
+| `shadowhorn scan <target> [--open] [--json]` | Run fast username, email, or domain recon from the terminal |
+| `shadowhorn profile <target> [--open] [--hint ...]` | Build a full Unified Target Profile and optionally open its Graph Case |
+| `shadowhorn status` | Show container state, backend health, and web URLs |
+| `shadowhorn stop` / `restart` | Stop or restart the stack (preserves all MongoDB volumes) |
+| `shadowhorn doctor [--fix]` | Check Docker, Compose v2, ports, config, and backend health |
+| `shadowhorn logs [backend\|frontend\|mongo] -f` | Stream container logs |
+| `shadowhorn creds [--reveal]` / `creds reset` | Inspect credentials or rotate the admin password |
+| `shadowhorn config show` / `config set port 9090` | View or update `~/.shadowhorn/config.json` |
+| `shadowhorn upgrade` | Pull the latest container images without touching data |
+| `shadowhorn reset` | Stop services and wipe database volumes (requires confirmation) |
+
+---
+
+## Optional API Keys
+
+ShadowHorn runs immediately with **zero API keys** for Recon Suite, Username Engine (454 sites), Email Intel, Domain Recon, Shodan InternetDB, abuse.ch, CISA KEV/EPSS, NVD/CVE, StackOverflow, Reddit, Medium, and Compromise Check.
+
+Add optional free-tier keys in **Settings -> API Keys** to unlock higher rate limits, AI analysis, and deeper CTI enrichment:
+
+| Service | Tier | Free Limit | Purpose |
+| --- | --- | --- | --- |
+| **Google Gemini** | Free tier | Generous RPM/RPD | AI Graph Analyst, Profile Assessment & Correlation |
+| **OpenRouter** | Free + PAYG | Free models + multi-provider | Route to Claude, Gemini, GPT, or DeepSeek with one key |
+| **GitHub PAT** | Free | 5,000 req/hr | Avoid 60 req/hr unauthenticated GitHub limit |
+| **VirusTotal** | Free | 500 lookups/day | Multi-AV file hash, URL, IP, and domain reputation |
+| **Shodan** | Free | Query credits | Deep host banners & service data (InternetDB fallback is keyless) |
+| **AbuseIPDB** | Free | 1,000 checks/day | IP abuse confidence scores & ISP telemetry |
+| **AlienVault OTX** | Free | 10,000 req/day | Community threat pulses & passive DNS |
+| **Twitter / X** | Optional | Developer Bearer Token | Twitter/X profile & tweet collection |
+| **BreachDirectory** | Optional | RapidAPI subscription | Additional credential breach records |
+
+---
+
+## Offline Local AI Build & Manual Setup
+
+### Offline Local FLAN Build (Air-Gapped AI)
 
 ```bash
-git clone https://github.com/ShadowHorn-io/ShadowHorn.git
-cd ShadowHorn
 INSTALL_LOCAL_AI=true docker compose build --no-cache
 GUNICORN_WORKERS=1 GUNICORN_TIMEOUT=600 docker compose up -d
 ```
 
-> **Note:** Local FLAN uses a single gunicorn worker (`GUNICORN_WORKERS=1`) to avoid duplicate model loading in memory. CPU inference can be slow (30–60+ seconds per correlation).
+| Deployment | Frontend | Backend | MongoDB | Total |
+| --- | --- | --- | --- | --- |
+| Standard (API AI or Keyless) | ~73 MB | ~410 MB | ~878 MB | ~1.36 GB |
+| With Offline Local FLAN (`torch` + `flan-t5-small`) | ~73 MB | ~5.6 GB | ~878 MB | ~6.55 GB |
 
-#### Image Sizes
+### Manual Development Setup
 
-| Build | Frontend | Backend | MongoDB | Total |
-|-------|----------|---------|---------|-------|
-| Standard (OpenRouter only) | ~73 MB | ~403 MB | ~878 MB | ~1.35 GB |
-| With Local FLAN | ~73 MB | ~5.6 GB | ~878 MB | ~6.55 GB |
-
-#### Add Local FLAN Later
-
-If you already built without local FLAN and want to add it later without rebuilding:
+Requires Python 3.13+, Node.js 22+, Go 1.23+ (for CLI), and MongoDB 7.
 
 ```bash
-docker compose exec backend pip install -r requirements-local-ai.txt
-```
-
-This installs into the running container. To make it permanent, rebuild with `INSTALL_LOCAL_AI=true`.
-
-#### Useful Docker Commands
-
-| Command | Effect |
-|---------|--------|
-| `docker compose up -d` | Start all services |
-| `docker compose down` | Stop all services (keeps data) |
-| `docker compose down -v` | Stop all services **and wipe database** |
-| `docker compose logs backend --tail=50` | View backend logs |
-| `docker image prune -f` | Remove dangling build layers |
-
----
-
-### Manual Installation
-
-For development or when you prefer running services individually.
-
-**Prerequisites:**
-- Python 3.13+
-- Node.js 22+
-- MongoDB 7 (local or Atlas)
-- Git
-
-#### Windows
-
-```powershell
-git clone https://github.com/ShadowHorn-io/ShadowHorn.git
-cd ShadowHorn
-
-# Backend
+# Backend (:5000)
 cd backend
-python -m venv venv
-.\venv\Scripts\Activate
+python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-# Optional: pip install -r requirements-local-ai.txt
-
-# Frontend (new terminal, from project root)
-cd ..
-npm install
-```
-
-#### Linux / macOS
-
-```bash
-git clone https://github.com/ShadowHorn-io/ShadowHorn.git
-cd ShadowHorn
-
-# Backend
-cd backend
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-# Optional: pip install -r requirements-local-ai.txt
-
-# Frontend (new terminal, from project root)
-cd ..
-npm install
-```
-
----
-
-## 🕹️ Usage
-
-### Docker
-
-After `docker compose up -d`, open `http://localhost:8080`.
-
-**Default credentials:** `shadowhorn` / `ShadowHorn@2026`
-
-On first login you will be prompted to set a new password.
-
-### Manual
-
-Start the backend and frontend in separate terminals:
-
-**Backend:**
-```bash
-cd backend
-source venv/bin/activate   # Windows: .\venv\Scripts\Activate
 python app.py
-```
 
-**Frontend:**
-```bash
+# Frontend (:5173)
+npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. On first launch, go to **Settings → API Key Configuration** to enter your API keys.
-
 ---
 
-## 🧭 Page‑by‑Page Walkthrough
+## Testing
 
-### 1. Login
-- Open the application URL and sign in.
-- Default credentials: `shadowhorn` / `ShadowHorn@2026` (forced password change on first login).
-- After authentication, the session is maintained via JWT in the browser.
+ShadowHorn includes automated unit tests across Python and Go plus a 20-check live Docker end-to-end smoke test suite:
 
-### 2. Dashboard
-- Shows overall health of the collectors and backend (API status pills for GitHub, Twitter, etc.).
-- Displays quick metrics: total correlations, collections, profiles, recent activity, and 14‑day trend chart.
-- Use the **Next** button to move into **Data Collection** once your APIs show as **OK**.
+```bash
+# Python backend unit tests (63 tests)
+python -m unittest discover -s backend/tests -v
 
-### 3. Settings
-- Open **Settings** before your first run and fill API keys (Twitter, GitHub, BreachDirectory, OpenRouter).
-- Click **Save Keys** to store them in MongoDB.
-- You can edit and re-save keys later if needed.
+# Go CLI vet & unit tests (16 tests)
+cd cli && go vet ./... && go test -race -v ./...
 
-### 4. Data Collection
-This is where you gather OSINT for a single subject.
-
-- Choose a **tab**:
-  - **Complete Profiling** – enables all platforms by default.
-  - **Selective Profiling** – lets you toggle individual platforms.
-- Fill at least one of: **Username**, **Email**, or **Full Name**.
-- Click **Start Processing**. A progress modal shows which platform is running.
-- When finished, data is stored in MongoDB and `backend/osint_results`.
-
-**Query formats:**
-- **Simple**: just type a value, e.g. `furious-05` — reused across all platforms.
-- **Per-platform**: use `platform=username` pairs separated by `;`, e.g. `generic=furious-05;snapchat=furious.snap;reddit=furiousR`.
-
-**Recommended input pattern:**
-- If you only know a **username**, paste it into Username, Fullname, and Keyword so search-engine and Medium collectors have input.
-- If you know more (email, full name, keywords), fill **all fields** for richer results.
-
-### 5. Data Correlation
-Turns raw OSINT into a unified intelligence profile.
-
-- Pick an **Existing Identifier** (the profile you collected earlier).
-- Choose **Correlation Mode**:
-  - **Fast** – quick summary using less context.
-  - **Deep** – full context across all platforms (recommended for final reports).
-  - **Deep Clean** – cleans each platform's data individually before correlating.
-  - **Self-defined** – custom prompt to steer the analysis.
-- Choose **Engine**: `Auto`, `Local FLAN`, or `OpenRouter`.
-- Choose a specific **OpenRouter Model** or leave on Auto.
-- Click **Start Correlation**.
-
-**Best practice:** Always verify that Data Collection has run recently for the identifier. Use Deep mode for final investigations; Fast for quick triage.
-
-### 6. Data Preview
-- Inspect raw **OSINT JSON** and **correlation documents** for a chosen identifier.
-- Pick an identifier, click **Load Data** to view formatted JSON.
-- Useful for debugging collectors and verifying correlation input.
-
-### 7. Threat Intelligence
-IOC lookup and investigation management.
-
-- **Create an Investigation**: Click "New Investigation" to create a case (e.g., "Phishing Campaign Q2") with description and tags.
-- **Look up IOCs**: Enter an IP, domain, URL, file hash, or CVE → click **Analyze IOC**. Results come from all 6 CTI sources simultaneously.
-- **Tag to Investigation**: Select an active investigation before looking up an IOC to link it.
-- **CVE Search**: Switch to the CVE tab to search the NVD database by keyword.
-- **History**: View all past lookups, filtered by investigation if needed.
-
-### 8. Node Visualization
-Graph view with OSINT/CTI toggle.
-
-- **OSINT Mode**: Select a profile → see the correlated identity graph.
-- **CTI Mode**: View IOC graphs. Use **View Scope** dropdown to pick an investigation or see all lookups globally.
-- **Pan/Zoom** with mouse or trackpad. **Click a node** for details.
-
-### 9. Intelligence Reports
-Produces professional reports for stakeholders.
-
-- **OSINT Reports**: Select a profile → Generate Report → browse sections or download PDF.
-- **CTI Investigation Reports**: Switch to CTI tab → select an investigation → generate a multi-IOC report with severity distribution, top threats, and recommendations.
-- **CTI IOC Deep-Dive**: Select a single IOC for a detailed per-source analysis report.
-- **Export**: All reports available as dark-themed PDF or JSON.
-
-### 10. Data Management
-Full data lifecycle management.
-
-- **Overview Dashboard**: See live counts for all data stores (OSINT, correlations, files, TI lookups, investigations, CVEs).
-- **Selective OSINT Cleanup**: Choose specific sources (GitHub, Twitter, etc.) and optionally scope by profile.
-- **CTI Cleanup**: Delete specific investigations (and their linked IOCs), individual IOC lookups, or CVE caches.
-- **Danger Zone**: Full environment reset with "confirm" safeguard.
-
-### 11. About
-- Overview of ShadowHorn's purpose, capabilities, workflow, and tech stack.
-
----
-
-## 🛠️ Troubleshooting
-
-**GitHub collector shows 401 errors**
-
-```json
-"GitHub": {
-  "warnings": ["Request failed: 401", ...]
-}
+# Live Docker E2E smoke test (health, auth, all 12 collectors, profiler, graph cases)
+docker compose exec backend python scripts/smoke_e2e.py \
+  --url http://frontend:80 --username shadowhorn --password <your-password>
 ```
 
-Your GitHub token is invalid or expired. Generate a new one at GitHub → **Settings → Developer settings → Personal access tokens** with `repo` and `read:user` scopes, then update it in ShadowHorn Settings.
-
-**OpenRouter correlation fails**
-
-- Verify your OpenRouter API key at [openrouter.ai](https://openrouter.ai).
-- Keys don't expire automatically, but can be revoked. If correlation fails with auth errors, re-check the key in Settings.
-
-**Twitter shows "client-not-enrolled"**
-
-Your Twitter Developer App must be attached to a **Project** in the [Twitter Developer Portal](https://developer.twitter.com). Create a project, attach your app to it, and the error will resolve.
-
-**Local FLAN OOM (Out of Memory)**
-
-If the backend worker gets killed during local FLAN correlation, you're running out of memory. Ensure `GUNICORN_WORKERS=1` is set (prevents duplicate model loading). The machine needs at least 4 GB free RAM for `flan-t5-small`.
-
-**Still logged in after rebuild**
-
-Docker volumes persist your database across container/image rebuilds. Use `docker compose down -v` to wipe the database and force a fresh start with default credentials.
-
 ---
 
-## 🤝 Contributing
+## Walkthrough Video & Community
 
-Contributions are very welcome.
+- **Video guide:** [Installation & Basic Usage on YouTube](https://www.youtube.com/watch?v=SGoNOTvT9C0)
+- **Website & Full Documentation:** [shadowhorn-io.github.io](https://shadowhorn-io.github.io/)
+- **Discord:** [Join Shadow HNR](https://discord.gg/AxBskSe5Yb) (`#installation-help`, `#feature-requests`, `#general-chat`)
 
-- **Issues**: Use GitHub Issues to report bugs, suggest new collectors, or request UX improvements.
-- **Pull Requests**:
-  - Fork the repo and create a feature branch.
-  - Keep changes focused (one feature or fix per PR).
-  - Run the backend and frontend locally to test your change.
-- **Docs & Examples**: Improvements to this README, screenshots, and usage tips are also valuable contributions.
+## Contributing
 
-Before starting a large feature, consider opening an issue first so ideas can be discussed and aligned.
+Issues and pull requests are welcome. Please keep PRs focused on a single fix or capability and verify that `backend/tests`, `cli` tests, and `npm run build` pass before opening a PR.
 
----
+## License & Legal Notice
 
-## 💬 Community & Support
+Released under the [MIT License](LICENSE).
 
-Join the **Shadow HNR** community on Discord to discuss OSINT tactics, request features, or get support.
-
-<a href="https://discord.gg/AxBskSe5Yb">
-  <img src="https://img.shields.io/badge/Join_Discord-Shadow_HNR-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" />
-</a>
-
-- **#installation-help**: Get help setting up the tool.
-- **#feature-requests**: Suggest new collectors or features.
-- **#general-chat**: Discuss OSINT and Cyber Intelligence.
-
----
-
-## ⚖️ License
-
-Distributed under the MIT License. See `LICENSE` for more information.
-
----
-
-## ⚠️ Disclaimer
-
-**ShadowHorn is for educational and authorized research purposes only.**
-The developers assume no liability and are not responsible for any misuse or damage caused by this program. Users are responsible for ensuring their activities comply with all applicable local, state, and federal laws.
-
----
-
-<div align="center">
-  <sub>Built with 💻 and ☕ by the Shadow HNR Team</sub>
-</div>
+ShadowHorn is built for authorized security assessments, defensive threat intelligence, and educational research. Users are solely responsible for ensuring their investigations comply with applicable laws and organizational authorization.

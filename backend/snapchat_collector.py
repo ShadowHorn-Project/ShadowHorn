@@ -1012,54 +1012,47 @@ def search_snapchat_user(username: str) -> Optional[Dict[str, Any]]:
 
 
 def scrape_snapchat_user(username: str, output_dir: Optional[str] = None) -> Dict[str, Any]:
-    """Scrape Snapchat user profile."""
-    
-    if output_dir is None:
-        output_dir = str(DEFAULT_OUTPUT_DIR)
-    
-    output_path = Path(output_dir)
-    output_path.mkdir(parents=True, exist_ok=True)
-    
+    """Scrape Snapchat user profile with safe file caching."""
+    from storage_utils import safe_write_json, sanitize_filename_part
+
     timestamp = dt.datetime.utcnow().strftime("%Y%m%d_%H%M%S")
     normalized_username = username.strip().lstrip("@").lower()
-    
+    safe_user = sanitize_filename_part(normalized_username, fallback="snapchat_user")
+
     results = {
+        "status": "not_found",
+        "notice": None,
         "timestamp": timestamp,
         "input_username": username,
         "normalized_username": normalized_username,
         "user_found": False,
         "user_data": {},
-        "errors": []
+        "errors": [],
     }
-    
+
     logging.info("Starting Snapchat user scrape for: %s", username)
-    
-    # Search for user
+
     user_data = search_snapchat_user(username)
-    
+
     if user_data:
+        results["status"] = "ok"
         results["user_found"] = True
         results["user_data"] = user_data
-        
-        # Fetch detailed stories and metadata
+
         stories, story_metadata = fetch_user_stories(username)
         results.update(story_metadata)
-        
     else:
-        results["errors"].append(f"Could not find Snapchat user: {username}")
-    
-    # Save results
-    output_file = output_path / f"snapchat_{normalized_username}_{timestamp}.json"
-    
-    try:
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(results, f, indent=2, ensure_ascii=False)
-        logging.info("Results saved to: %s", output_file)
-        results["output_file"] = str(output_file)
-    except OSError as e:
-        logging.error("Failed to save results: %s", e)
-        results["errors"].append(f"Failed to save results: {e}")
-    
+        results["status"] = "not_found"
+        results["notice"] = f"No public Snapchat profile found for '{normalized_username}'."
+
+    saved_path = safe_write_json(
+        f"snapchat_{safe_user}_{timestamp}.json",
+        results,
+        primary_dir=output_dir or str(DEFAULT_OUTPUT_DIR),
+    )
+    if saved_path:
+        results["output_file"] = saved_path
+
     return results
 
 

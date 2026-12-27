@@ -172,23 +172,63 @@ def collect_osint(
 ) -> Dict[str, Any]:
     """Collect Stack Overflow OSINT for integration with the Flask backend.
 
-    Mirrors the CLI behaviour but returns a compact JSON structure instead of
-    writing to disk. Other collectors in the app expect a dictionary with the
-    original query and a list of normalized results.
+    Never raises raw HTTP/rate-limit exceptions — returns a clean structured
+    status/notice payload when Stack Exchange throttles or times out.
     """
 
     if not username:
-        raise ValueError("username is required for Stack Overflow OSINT collection")
+        return {
+            "platform": "StackOverflow",
+            "status": "skipped",
+            "notice": "Provide a username to query Stack Overflow.",
+            "query": "",
+            "total_results": 0,
+            "results": [],
+            "collected_at": dt.datetime.utcnow().isoformat() + "Z",
+        }
 
-    # Search users and enrich with top tags
-    users = search_users(username, max_results=max_users)
+    try:
+        users = search_users(username, max_results=max_users)
+    except requests.HTTPError as exc:
+        code = getattr(exc.response, "status_code", 0)
+        if code in (400, 429, 503):
+            return {
+                "platform": "StackOverflow",
+                "status": "rate_limited",
+                "notice": f"Stack Exchange API temporarily throttled this request (HTTP {code}). Try again shortly.",
+                "query": username,
+                "total_results": 0,
+                "results": [],
+                "collected_at": dt.datetime.utcnow().isoformat() + "Z",
+            }
+        return {
+            "platform": "StackOverflow",
+            "status": "unavailable",
+            "notice": f"Stack Exchange API returned HTTP {code or 'error'}.",
+            "query": username,
+            "total_results": 0,
+            "results": [],
+            "collected_at": dt.datetime.utcnow().isoformat() + "Z",
+        }
+    except requests.RequestException as exc:
+        logging.warning("Stack Exchange request error: %s", exc)
+        return {
+            "platform": "StackOverflow",
+            "status": "unavailable",
+            "notice": "Could not reach Stack Exchange API right now.",
+            "query": username,
+            "total_results": 0,
+            "results": [],
+            "collected_at": dt.datetime.utcnow().isoformat() + "Z",
+        }
+
     enrich_users_with_tags(users, max_tags=max_tags)
-
     normalized = [normalize_user(u, max_collective_tags=max_collective_tags) for u in users]
 
-    # Compact payload similar to other collectors
     return {
         "platform": "StackOverflow",
+        "status": "ok" if normalized else "no_results",
+        "notice": None if normalized else f"No Stack Overflow accounts matched '{username}'.",
         "query": username,
         "total_results": len(normalized),
         "results": normalized,
