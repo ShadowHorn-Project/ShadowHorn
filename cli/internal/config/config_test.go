@@ -121,4 +121,18 @@ func TestConfigSetAndValidation(t *testing.T) {
 	if err := cfg.Set("unknown_key", "1"); err == nil {
 		t.Fatal("expected error for unknown key")
 	}
+
+	// 4-char lab password (e.g. "kali") should pass validation; <4 chars should fail
+	cfg2, err := NewDefault()
+	if err != nil {
+		t.Fatalf("NewDefault: %v", err)
+	}
+	cfg2.InitialPassword = "kali"
+	if err := cfg2.Validate(); err != nil {
+		t.Fatalf("expected 4-char password to pass Validate(), got: %v", err)
+	}
+	cfg2.InitialPassword = "abc"
+	if err := cfg2.Validate(); err == nil {
+		t.Fatal("expected <4-char password to fail Validate()")
+	}
 }

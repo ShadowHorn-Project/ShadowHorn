@@ -79,8 +79,11 @@ type apiClient struct {
 func (a *App) resolveAPIBase(flagURL string) (string, *config.Config) {
 	var cfg *config.Config
 	if config.Exists(a.HomeDir) {
-		if loaded, err := config.Load(a.HomeDir); err == nil {
+		loaded, err := config.Load(a.HomeDir)
+		if err == nil {
 			cfg = loaded
+		} else if a.Err != nil {
+			fmt.Fprintf(a.Err, "  Warning: could not load %s (%v); using default URL\n", config.ConfigPath(a.HomeDir), err)
 		}
 	}
 	if u := strings.TrimRight(strings.TrimSpace(flagURL), "/"); u != "" {
