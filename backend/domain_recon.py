@@ -30,7 +30,7 @@ from email_osint import detect_mx_provider
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "ShadowHorn-OSINT/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)"
+USER_AGENT = "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-Project/ShadowHorn)"
 DOMAIN_RE = re.compile(
     r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,63}$"
 )

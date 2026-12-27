@@ -16,8 +16,8 @@
   </p>
 
   <p>
-    <a href="https://github.com/shadowhorn-project/ShadowHorn/releases"><img src="https://img.shields.io/github/v/release/shadowhorn-project/ShadowHorn?color=18181b&label=release" alt="Latest Release" /></a>
-    <a href="https://github.com/shadowhorn-project/ShadowHorn/actions/workflows/ci.yml"><img src="https://github.com/shadowhorn-project/ShadowHorn/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/ShadowHorn-Project/ShadowHorn/releases"><img src="https://img.shields.io/github/v/release/ShadowHorn-Project/ShadowHorn?color=18181b&label=release" alt="Latest Release" /></a>
+    <a href="https://github.com/ShadowHorn-Project/ShadowHorn/actions/workflows/ci.yml"><img src="https://github.com/ShadowHorn-Project/ShadowHorn/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/license-MIT-18181b" alt="MIT License" /></a>
     <a href="https://discord.gg/AxBskSe5Yb"><img src="https://img.shields.io/badge/Discord-Shadow%20HNR-5865F2" alt="Discord" /></a>
   </p>
@@ -50,13 +50,13 @@ Requires only [Docker](https://docs.docker.com/get-docker/) (on Linux/Kali, the 
 
 **Linux / macOS:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/shadowhorn-project/ShadowHorn/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ShadowHorn-Project/ShadowHorn/main/scripts/install.sh | sh
 shadowhorn
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/shadowhorn-project/ShadowHorn/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/ShadowHorn-Project/ShadowHorn/main/scripts/install.ps1 | iex
 shadowhorn
 ```
 
@@ -78,7 +78,7 @@ shadowhorn profile security@example.com --open
 ### Option 2: Docker Compose (From Source)
 
 ```bash
-git clone https://github.com/shadowhorn-project/ShadowHorn.git
+git clone https://github.com/ShadowHorn-Project/ShadowHorn.git
 cd ShadowHorn
 docker compose up -d --build
 ```

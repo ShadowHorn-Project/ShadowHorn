@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shadowhorn-project/ShadowHorn/cli/internal/compose"
-	"github.com/shadowhorn-project/ShadowHorn/cli/internal/config"
+	"github.com/ShadowHorn-Project/ShadowHorn/cli/internal/compose"
+	"github.com/ShadowHorn-Project/ShadowHorn/cli/internal/config"
 )
 
 type fakeRuntime struct {

@@ -33,7 +33,7 @@ class DuckDuckGoOSINT:
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
         ]
         self.api_headers = {
-            "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)",
+            "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-Project/ShadowHorn)",
             "Accept": "application/json",
         }
         self.max_results = max_results

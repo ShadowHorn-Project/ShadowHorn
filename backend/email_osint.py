@@ -28,7 +28,7 @@ EMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 UID_EMAIL_RE = re.compile(r"<([^<>@\s]+@[^<>@\s]+\.[^<>@\s]+)>")
 DMARC_POLICY_RE = re.compile(r"\bp=(none|quarantine|reject)\b", re.IGNORECASE)
 
-USER_AGENT = "ShadowHorn-OSINT/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)"
+USER_AGENT = "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-Project/ShadowHorn)"
 
 CONSUMER_PROVIDERS = {
     "gmail.com": "Google Gmail",

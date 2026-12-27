@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shadowhorn-project/ShadowHorn/cli/internal/config"
+	"github.com/ShadowHorn-Project/ShadowHorn/cli/internal/config"
 )
 
 var (
