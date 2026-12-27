@@ -144,3 +144,82 @@ func TestCmdProfileOpenLinkedCase(t *testing.T) {
 		t.Fatalf("expected linked graph case URL, got %q", openedURL)
 	}
 }
+
+func TestCmdScanAutoPromptsAndSavesOnStaleConfigPassword(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/auth/login":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["password"] != "NewWebPass!2026" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid credentials"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "fresh-tok", "must_change_password": false})
+		case "/api/osint/username-hunt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "success",
+				"result": map[string]any{
+					"username":              "torvalds",
+					"total_found":           1,
+					"total_checked":         454,
+					"high_confidence_found": 1,
+					"elapsed_seconds":       0.9,
+					"found_profiles": []map[string]any{
+						{"site": "GitHub", "category": "Developer", "verification": "json_api", "url": "https://github.com/torvalds"},
+					},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	var out, errBuf bytes.Buffer
+	app := &App{
+		HomeDir: home,
+		In:      strings.NewReader("NewWebPass!2026\n"),
+		Out:     &out,
+		Err:     &errBuf,
+	}
+
+	if err := app.Run(context.Background(), []string{"scan", "torvalds", "--url", srv.URL}); err != nil {
+		t.Fatalf("expected scan to recover via interactive prompt, got error: %v", err)
+	}
+	if !strings.Contains(out.String(), "GitHub") {
+		t.Fatalf("expected scan results after re-auth, got:\n%s", out.String())
+	}
+}
+
+func TestCmdLoginSavesCredentials(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["username"] == "shadowhorn" && body["password"] == "MyWebPass!99" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok99", "must_change_password": false})
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	var out bytes.Buffer
+	app := &App{
+		HomeDir: home,
+		In:      strings.NewReader(""),
+		Out:     &out,
+		Err:     &bytes.Buffer{},
+	}
+	if err := app.Run(context.Background(), []string{"login", "--url", srv.URL, "--user", "shadowhorn", "--pass", "MyWebPass!99"}); err != nil {
+		t.Fatalf("login failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "synced CLI credentials") {
+		t.Fatalf("unexpected login output: %s", out.String())
+	}
+}

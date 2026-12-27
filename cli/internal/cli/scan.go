@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -94,6 +95,105 @@ func (a *App) resolveAPIBase(flagURL string) (string, *config.Config) {
 	return "http://127.0.0.1:8080", nil
 }
 
+func tryLogin(ctx context.Context, client *apiClient, baseURL, user, pass string) (token string, mustChange bool, statusCode int, err error) {
+	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/login", bytes.NewReader(body))
+	if err != nil {
+		return "", false, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.http.Do(req)
+	if err != nil {
+		return "", false, 0, fmt.Errorf("cannot reach ShadowHorn at %s (%v)\nTip: run `shadowhorn start` first or pass --url <http://host:port>", baseURL, err)
+	}
+	defer resp.Body.Close()
+
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", false, resp.StatusCode, nil
+	}
+	var loginResp struct {
+		Token              string `json:"token"`
+		MustChangePassword bool   `json:"must_change_password"`
+	}
+	if err := json.Unmarshal(raw, &loginResp); err != nil || loginResp.Token == "" {
+		return "", false, resp.StatusCode, errors.New("unexpected login response from ShadowHorn backend")
+	}
+	return loginResp.Token, loginResp.MustChangePassword, resp.StatusCode, nil
+}
+
+func (a *App) persistSyncedCredentials(cfg *config.Config, user, pass string) {
+	if cfg == nil {
+		return
+	}
+	cfg.Username = user
+	cfg.InitialPassword = pass
+	_ = config.Save(a.HomeDir, cfg)
+}
+
+func (a *App) cmdLogin(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	apiURL := fs.String("url", "", "ShadowHorn URL (default: config or http://127.0.0.1:8080)")
+	userFlag := fs.String("user", "", "ShadowHorn username")
+	passFlag := fs.String("pass", "", "ShadowHorn password")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	baseURL, cfg := a.resolveAPIBase(*apiURL)
+	user := strings.TrimSpace(*userFlag)
+	if user == "" && cfg != nil {
+		user = cfg.Username
+	}
+	if user == "" {
+		user = config.DefaultUsername
+	}
+	pass := *passFlag
+
+	reader := bufio.NewReader(a.In)
+	if *userFlag == "" && a.In != nil {
+		if ans := prompt(a.Out, reader, fmt.Sprintf("  Username [%s]: ", user)); ans != "" {
+			user = ans
+		}
+	}
+	if pass == "" {
+		if a.In == nil {
+			return errors.New("password required (pass --pass <password>)")
+		}
+		pass = prompt(a.Out, reader, fmt.Sprintf("  Password for %q: ", user))
+	}
+	if pass == "" {
+		return errors.New("password cannot be empty")
+	}
+
+	client := &apiClient{
+		baseURL: baseURL,
+		http:    &http.Client{Timeout: 30 * time.Second},
+	}
+	tok, mustChange, statusCode, err := tryLogin(ctx, client, baseURL, user, pass)
+	if err != nil {
+		return err
+	}
+	if statusCode != http.StatusOK || tok == "" {
+		return fmt.Errorf("login failed at %s (HTTP %d): invalid username or password", baseURL, statusCode)
+	}
+	if mustChange {
+		return fmt.Errorf("account %q must change its initial password first at %s/login", user, baseURL)
+	}
+
+	if cfg == nil {
+		var genErr error
+		cfg, genErr = config.NewDefault()
+		if genErr != nil {
+			return genErr
+		}
+	}
+	a.persistSyncedCredentials(cfg, user, pass)
+	fmt.Fprintf(a.Out, "  Authenticated as %q and synced CLI credentials to %s\n", user, config.ConfigPath(a.HomeDir))
+	return nil
+}
+
 func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, flagPass, flagToken string) (*apiClient, string, error) {
 	baseURL, cfg := a.resolveAPIBase(flagURL)
 	client := &apiClient{
@@ -110,6 +210,7 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 		return client, baseURL, nil
 	}
 
+	explicitPass := flagPass != "" || os.Getenv("SHADOWHORN_PASS") != ""
 	user := strings.TrimSpace(flagUser)
 	if user == "" {
 		user = strings.TrimSpace(os.Getenv("SHADOWHORN_USER"))
@@ -131,33 +232,36 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 		pass = "ShadowHorn@2026"
 	}
 
-	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/login", bytes.NewReader(body))
+	tok, mustChange, statusCode, err := tryLogin(ctx, client, baseURL, user, pass)
 	if err != nil {
 		return nil, baseURL, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.http.Do(req)
-	if err != nil {
-		return nil, baseURL, fmt.Errorf("cannot reach ShadowHorn at %s (%v)\nTip: run `shadowhorn start` first or pass --url <http://host:port>", baseURL, err)
-	}
-	defer resp.Body.Close()
 
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return nil, baseURL, fmt.Errorf("authentication failed at %s (HTTP %d): pass --user/--pass or set SHADOWHORN_USER/SHADOWHORN_PASS (or SHADOWHORN_TOKEN)", baseURL, resp.StatusCode)
+	// If saved config password is stale (e.g. user changed it in the Web UI),
+	// prompt once interactively, verify, save to config.json, and continue!
+	if statusCode == http.StatusUnauthorized && !explicitPass && a.In != nil {
+		fmt.Fprintf(a.Err, "  Saved CLI password is out of sync with the Web UI at %s.\n", baseURL)
+		reader := bufio.NewReader(a.In)
+		entered := prompt(a.Err, reader, fmt.Sprintf("  Enter current password for %q (will be saved for CLI): ", user))
+		if entered != "" {
+			tok, mustChange, statusCode, err = tryLogin(ctx, client, baseURL, user, entered)
+			if err != nil {
+				return nil, baseURL, err
+			}
+			if statusCode == http.StatusOK && tok != "" && !mustChange {
+				a.persistSyncedCredentials(cfg, user, entered)
+				fmt.Fprintf(a.Err, "  Synced CLI credentials to %s\n", config.ConfigPath(a.HomeDir))
+			}
+		}
 	}
-	var loginResp struct {
-		Token              string `json:"token"`
-		MustChangePassword bool   `json:"must_change_password"`
+
+	if statusCode != http.StatusOK || tok == "" {
+		return nil, baseURL, fmt.Errorf("authentication failed at %s (HTTP %d): run `shadowhorn login` to sync your Web UI password, or pass --user/--pass", baseURL, statusCode)
 	}
-	if err := json.Unmarshal(raw, &loginResp); err != nil || loginResp.Token == "" {
-		return nil, baseURL, errors.New("unexpected login response from ShadowHorn backend")
-	}
-	if loginResp.MustChangePassword {
+	if mustChange {
 		return nil, baseURL, fmt.Errorf("account %q requires password rotation first — log in at %s/login or run `shadowhorn creds reset`", user, baseURL)
 	}
-	client.token = loginResp.Token
+	client.token = tok
 	return client, baseURL, nil
 }
 

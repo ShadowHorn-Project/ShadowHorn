@@ -104,6 +104,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdScan(ctx, rest, false)
 	case "profile":
 		return a.cmdScan(ctx, rest, true)
+	case "login":
+		return a.cmdLogin(ctx, rest)
 	case "doctor":
 		return a.cmdDoctor(ctx, rest)
 	case "logs":
