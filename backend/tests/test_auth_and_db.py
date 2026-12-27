@@ -136,8 +136,11 @@ class TestAuthHardening(unittest.TestCase):
         self.assertTrue(auth.verify_password("NewPass!123456", update["$set"]["password"]))
         self.assertTrue(update["$set"]["must_change_password"])
 
+        with patch("auth.get_auth_collection", return_value=fake_coll):
+            self.assertTrue(auth.reset_user_password("kali", "kali", must_change=False))
+
         with self.assertRaises(ValueError):
-            auth.reset_user_password("shadowhorn", "short")
+            auth.reset_user_password("shadowhorn", "abc")
 
 
 if __name__ == "__main__":

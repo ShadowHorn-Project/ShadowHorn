@@ -174,8 +174,8 @@ def ensure_default_user():
 
 def reset_user_password(username: str, new_password: str, must_change: bool = True) -> bool:
     """Reset or create an admin user's password (used by `shadowhorn creds reset`)."""
-    if not username or len(new_password) < 8:
-        raise ValueError("Username required and password must be at least 8 characters")
+    if not username or len(new_password) < 4:
+        raise ValueError("Username required and password must be at least 4 characters")
     coll = get_auth_collection()
     coll.create_index("username", unique=True)
     coll.update_one(
@@ -258,8 +258,8 @@ def register_auth_routes(app):
         if not current_password or not new_password:
             return jsonify({"error": "Current and new password required"}), 400
 
-        if len(new_password) < 8:
-            return jsonify({"error": "New password must be at least 8 characters"}), 400
+        if len(new_password) < 4:
+            return jsonify({"error": "New password must be at least 4 characters"}), 400
 
         coll = get_auth_collection()
         user = coll.find_one({"username": g.current_user})

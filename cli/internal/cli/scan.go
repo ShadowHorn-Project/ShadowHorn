@@ -189,8 +189,14 @@ func (a *App) cmdLogin(ctx context.Context, args []string) error {
 			return genErr
 		}
 	}
+	if parsed, pErr := url.Parse(baseURL); pErr == nil && parsed.Port() != "" {
+		var p int
+		if _, scanErr := fmt.Sscanf(parsed.Port(), "%d", &p); scanErr == nil && p >= 1 && p <= 65535 {
+			cfg.Port = p
+		}
+	}
 	a.persistSyncedCredentials(cfg, user, pass)
-	fmt.Fprintf(a.Out, "  Authenticated as %q and synced CLI credentials to %s\n", user, config.ConfigPath(a.HomeDir))
+	fmt.Fprintf(a.Out, "  Authenticated as %q at %s and synced CLI credentials to %s\n", user, baseURL, config.ConfigPath(a.HomeDir))
 	return nil
 }
 

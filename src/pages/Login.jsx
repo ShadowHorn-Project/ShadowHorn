@@ -58,8 +58,8 @@ const Login = ({ onLogin }) => {
   const handleChangePassword = async (e) => {
     e.preventDefault();
     setError("");
-    if (newPassword.length < 8) {
-      setError("Password must be at least 8 characters");
+    if (newPassword.length < 4) {
+      setError("Password must be at least 4 characters");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -114,7 +114,7 @@ const Login = ({ onLogin }) => {
             </div>
             <h1 className="text-lg font-semibold tracking-tight">Update password</h1>
             <p className={`text-[13px] ${mutedCls}`}>
-              Set a new password (minimum 8 characters) before accessing the workspace.
+              Set a new password (minimum 4 characters) before accessing the workspace.
             </p>
           </div>
 
@@ -126,7 +126,7 @@ const Login = ({ onLogin }) => {
                 className={inputCls}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Minimum 8 characters"
+                placeholder="Minimum 4 characters"
                 autoFocus
               />
             </div>
