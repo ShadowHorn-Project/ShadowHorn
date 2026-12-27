@@ -17,6 +17,8 @@ const DataCorrelation = () => {
   const [correlationMode, setCorrelationMode] = useState("fast");
   const [customPrompt, setCustomPrompt] = useState("");
   const [existingIdentifier, setExistingIdentifier] = useState("");
+  const [savedIdentifiers, setSavedIdentifiers] = useState([]);
+  const [loadingIdentifiers, setLoadingIdentifiers] = useState(false);
   const [backendChoice, setBackendChoice] = useState("auto");
   const [modelChoice, setModelChoice] = useState("auto");
   const [backendStatus, setBackendStatus] = useState(null);
@@ -33,6 +35,26 @@ const DataCorrelation = () => {
 
   const steps = ["Loading collected records...", "Normalizing payloads...", "Running correlation engine...", "Finalizing profile..."];
 
+  const loadSavedIdentifiers = () => {
+    setLoadingIdentifiers(true);
+    authFetch("/api/list-identifiers")
+      .then((res) => res.json())
+      .then((data) => {
+        const list = (data.identifiers || [])
+          .map((item) => (typeof item === "string" ? { identifier: item, platforms: [] } : item))
+          .filter((item) => item && item.identifier);
+        setSavedIdentifiers(list);
+        setExistingIdentifier((prev) => {
+          if (prev.trim()) return prev;
+          const last = (localStorage.getItem("last_identifier") || "").trim();
+          if (last && list.some((x) => x.identifier === last)) return last;
+          return list[0]?.identifier || last || "";
+        });
+      })
+      .catch(() => {})
+      .finally(() => setLoadingIdentifiers(false));
+  };
+
   useEffect(() => {
     authFetch("/api/correlation/backends")
       .then((res) => res.json())
@@ -41,6 +63,7 @@ const DataCorrelation = () => {
         if (data?.default_backend) setBackendChoice("auto");
       })
       .catch(() => {});
+    loadSavedIdentifiers();
   }, []);
 
   const handleRunCorrelation = async () => {
@@ -337,14 +360,46 @@ const DataCorrelation = () => {
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label className={`block text-[12px] font-medium mb-1 ${mutedCls}`}>Target Identifier</label>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className={`block text-[12px] font-medium ${mutedCls}`}>
+                    Target Identifier{" "}
+                    <span className="font-mono text-[11px] opacity-75">({savedIdentifiers.length} saved)</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={loadSavedIdentifiers}
+                    disabled={loadingIdentifiers}
+                    className={`text-[11px] hover:underline cursor-pointer ${mutedCls}`}
+                  >
+                    {loadingIdentifiers ? "Refreshing..." : "Refresh"}
+                  </button>
+                </div>
+                <select
+                  value={savedIdentifiers.some((x) => x.identifier === existingIdentifier) ? existingIdentifier : ""}
+                  onChange={(e) => {
+                    if (e.target.value) setExistingIdentifier(e.target.value);
+                  }}
+                  className={`w-full h-9 px-2.5 rounded-md border text-[12px] font-mono focus:outline-none cursor-pointer ${inputCls}`}
+                >
+                  <option value="">
+                    {savedIdentifiers.length > 0 ? "-- Select a collected target --" : "-- No collected targets yet --"}
+                  </option>
+                  {savedIdentifiers.map((item) => {
+                    const count = Array.isArray(item.platforms) ? item.platforms.length : 0;
+                    return (
+                      <option key={item.identifier} value={item.identifier}>
+                        {item.identifier}{count > 0 ? ` (${count} source${count > 1 ? "s" : ""})` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
                 <input
                   type="text"
                   value={existingIdentifier}
                   onChange={(e) => setExistingIdentifier(e.target.value)}
-                  placeholder="Optional: username or email (defaults to last run)"
-                  className={`w-full h-9 px-3 rounded-md border text-[12.5px] font-mono focus:outline-none ${inputCls}`}
+                  placeholder="Or type identifier manually (username / email)..."
+                  className={`w-full h-8 px-2.5 rounded-md border text-[12px] font-mono focus:outline-none ${inputCls}`}
                 />
               </div>
 
