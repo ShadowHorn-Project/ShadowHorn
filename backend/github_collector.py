@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 def get_auth_headers(token):
     headers = {
         "Accept": "application/vnd.github.v3+json",
-        "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)",
+        "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)",
     }
     if token:
         headers["Authorization"] = f"token {token}"

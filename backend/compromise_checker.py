@@ -12,7 +12,7 @@ import requests
 from storage_utils import safe_write_json, sanitize_filename_part
 
 logger = logging.getLogger(__name__)
-USER_AGENT = "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)"
+USER_AGENT = "ShadowHorn-OSINT/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)"
 
 
 def is_email(input_str):

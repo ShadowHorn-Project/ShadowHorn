@@ -157,7 +157,7 @@ def _call_openrouter(
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://shadowhorn-io.github.io",
+            "HTTP-Referer": "https://shadowhorn-project.github.io",
             "X-Title": "ShadowHorn Intelligence Platform",
         },
         json={

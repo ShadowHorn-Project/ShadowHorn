@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ShadowHorn-io/ShadowHorn/cli/internal/compose"
-	"github.com/ShadowHorn-io/ShadowHorn/cli/internal/config"
+	"github.com/shadowhorn-project/ShadowHorn/cli/internal/compose"
+	"github.com/shadowhorn-project/ShadowHorn/cli/internal/config"
 )
 
 // BuildInfo carries release metadata injected via ldflags.

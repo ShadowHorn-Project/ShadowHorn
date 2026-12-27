@@ -1,8 +1,8 @@
 # ShadowHorn CLI one-line installer for Windows (PowerShell).
-# Usage: irm https://raw.githubusercontent.com/ShadowHorn-io/ShadowHorn/main/scripts/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/shadowhorn-project/ShadowHorn/main/scripts/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
-$Repo = "ShadowHorn-io/ShadowHorn"
+$Repo = "shadowhorn-project/ShadowHorn"
 $Version = $env:SHADOWHORN_VERSION
 
 $Arch = switch ($env:PROCESSOR_ARCHITECTURE) {

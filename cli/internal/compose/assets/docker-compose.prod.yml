@@ -11,7 +11,7 @@ services:
       retries: 5
 
   backend:
-    image: ghcr.io/shadowhorn-io/shadowhorn-backend:${SHADOWHORN_IMAGE_TAG:-latest}
+    image: ghcr.io/shadowhorn-project/shadowhorn-backend:${SHADOWHORN_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       - MONGO_URI=mongodb://mongo:27017/
@@ -29,7 +29,7 @@ services:
       - osint_results:/app/osint_results
 
   frontend:
-    image: ghcr.io/shadowhorn-io/shadowhorn-frontend:${SHADOWHORN_IMAGE_TAG:-latest}
+    image: ghcr.io/shadowhorn-project/shadowhorn-frontend:${SHADOWHORN_IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       - "${SHADOWHORN_BIND:-127.0.0.1}:${SHADOWHORN_PORT:-8080}:80"

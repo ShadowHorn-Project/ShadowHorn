@@ -257,7 +257,7 @@ async def _check_single_site(
     mode = site.get("mode", "html")
 
     headers = {
-        "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)",
+        "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)",
         "Accept": "application/json" if mode == "json_api" else "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
     }

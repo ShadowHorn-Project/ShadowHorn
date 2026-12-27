@@ -66,7 +66,7 @@ const About = () => {
                 ["Backend", "Python 3.13, Flask, Gunicorn, AsyncIO / aiohttp"],
                 ["Database", "MongoDB 7 (local volume persistence)"],
                 ["CLI & Packaging", "Zero-dependency Go CLI (shadowhorn), Multi-arch GHCR images"],
-                ["Repository", "https://github.com/ShadowHorn-io/ShadowHorn"],
+                ["Repository", "https://github.com/shadowhorn-project/ShadowHorn"],
               ].map(([k, v]) => (
                 <div key={k} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <span className={mutedCls}>{k}</span>

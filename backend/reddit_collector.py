@@ -17,7 +17,7 @@ from storage_utils import safe_write_json, sanitize_filename_part
 
 BASES = ("https://www.reddit.com", "https://old.reddit.com")
 HEADERS = {
-    "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)",
+    "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)",
     "Accept": "application/json",
 }
 

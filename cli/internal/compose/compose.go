@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ShadowHorn-io/ShadowHorn/cli/internal/config"
+	"github.com/shadowhorn-project/ShadowHorn/cli/internal/config"
 )
 
 //go:embed assets/docker-compose.prod.yml

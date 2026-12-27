@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 # ShadowHorn CLI one-line installer for Linux and macOS.
-# Usage: curl -fsSL https://raw.githubusercontent.com/ShadowHorn-io/ShadowHorn/main/scripts/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/shadowhorn-project/ShadowHorn/main/scripts/install.sh | sh
 set -eu
 
-REPO="ShadowHorn-io/ShadowHorn"
+REPO="shadowhorn-project/ShadowHorn"
 BIN_NAME="shadowhorn"
 VERSION="${SHADOWHORN_VERSION:-}"
 

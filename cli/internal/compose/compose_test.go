@@ -48,7 +48,7 @@ func TestEnsureComposeFile(t *testing.T) {
 		t.Fatalf("ReadFile: %v", err)
 	}
 	content := string(raw)
-	if !strings.Contains(content, "ghcr.io/shadowhorn-io/shadowhorn-backend") {
+	if !strings.Contains(content, "ghcr.io/shadowhorn-project/shadowhorn-backend") {
 		t.Fatalf("embedded compose missing GHCR backend image")
 	}
 	if !strings.Contains(content, "SHADOWHORN_INIT_PASSWORD") {

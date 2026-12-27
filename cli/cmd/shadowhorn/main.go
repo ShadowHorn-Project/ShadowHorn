@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/ShadowHorn-io/ShadowHorn/cli/internal/cli"
+	"github.com/shadowhorn-project/ShadowHorn/cli/internal/cli"
 )
 
 var (

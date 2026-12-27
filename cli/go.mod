@@ -1,3 +1,3 @@
-module github.com/ShadowHorn-io/ShadowHorn/cli
+module github.com/shadowhorn-project/ShadowHorn/cli
 
 go 1.23

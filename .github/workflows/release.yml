@@ -40,12 +40,12 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
-            echo "tags_backend=ghcr.io/shadowhorn-io/shadowhorn-backend:${TAG},ghcr.io/shadowhorn-io/shadowhorn-backend:latest" >> "$GITHUB_OUTPUT"
-            echo "tags_frontend=ghcr.io/shadowhorn-io/shadowhorn-frontend:${TAG},ghcr.io/shadowhorn-io/shadowhorn-frontend:latest" >> "$GITHUB_OUTPUT"
+            echo "tags_backend=ghcr.io/shadowhorn-project/shadowhorn-backend:${TAG},ghcr.io/shadowhorn-project/shadowhorn-backend:latest" >> "$GITHUB_OUTPUT"
+            echo "tags_frontend=ghcr.io/shadowhorn-project/shadowhorn-frontend:${TAG},ghcr.io/shadowhorn-project/shadowhorn-frontend:latest" >> "$GITHUB_OUTPUT"
           else
             TAG="${{ inputs.tag || 'latest' }}"
-            echo "tags_backend=ghcr.io/shadowhorn-io/shadowhorn-backend:${TAG}" >> "$GITHUB_OUTPUT"
-            echo "tags_frontend=ghcr.io/shadowhorn-io/shadowhorn-frontend:${TAG}" >> "$GITHUB_OUTPUT"
+            echo "tags_backend=ghcr.io/shadowhorn-project/shadowhorn-backend:${TAG}" >> "$GITHUB_OUTPUT"
+            echo "tags_frontend=ghcr.io/shadowhorn-project/shadowhorn-frontend:${TAG}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build and push backend image
@@ -57,7 +57,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags_backend }}
           labels: |
-            org.opencontainers.image.source=https://github.com/ShadowHorn-io/ShadowHorn
+            org.opencontainers.image.source=https://github.com/shadowhorn-project/ShadowHorn
             org.opencontainers.image.description=ShadowHorn OSINT & Threat Intelligence backend API
             org.opencontainers.image.licenses=MIT
           cache-from: type=gha,scope=backend
@@ -74,7 +74,7 @@ jobs:
             VITE_API_URL=
           tags: ${{ steps.meta.outputs.tags_frontend }}
           labels: |
-            org.opencontainers.image.source=https://github.com/ShadowHorn-io/ShadowHorn
+            org.opencontainers.image.source=https://github.com/shadowhorn-project/ShadowHorn
             org.opencontainers.image.description=ShadowHorn OSINT & Threat Intelligence web UI
             org.opencontainers.image.licenses=MIT
           cache-from: type=gha,scope=frontend

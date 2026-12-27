@@ -6,7 +6,7 @@
   <p><strong>Open-Source OSINT, Attack-Surface Recon, and Cyber Threat Intelligence platform with interactive entity graphs, multi-provider AI analysis, and a fast Go CLI.</strong></p>
 
   <p>
-    <a href="https://shadowhorn-io.github.io/">Website &amp; Docs</a> &middot;
+    <a href="https://shadowhorn-project.github.io/">Website &amp; Docs</a> &middot;
     <a href="#quick-start">Quick Start</a> &middot;
     <a href="#capabilities">Capabilities</a> &middot;
     <a href="#cli-reference">CLI</a> &middot;
@@ -16,8 +16,8 @@
   </p>
 
   <p>
-    <a href="https://github.com/ShadowHorn-io/ShadowHorn/releases"><img src="https://img.shields.io/github/v/release/ShadowHorn-io/ShadowHorn?color=18181b&label=release" alt="Latest Release" /></a>
-    <a href="https://github.com/ShadowHorn-io/ShadowHorn/actions/workflows/ci.yml"><img src="https://github.com/ShadowHorn-io/ShadowHorn/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/shadowhorn-project/ShadowHorn/releases"><img src="https://img.shields.io/github/v/release/shadowhorn-project/ShadowHorn?color=18181b&label=release" alt="Latest Release" /></a>
+    <a href="https://github.com/shadowhorn-project/ShadowHorn/actions/workflows/ci.yml"><img src="https://github.com/shadowhorn-project/ShadowHorn/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/license-MIT-18181b" alt="MIT License" /></a>
     <a href="https://discord.gg/AxBskSe5Yb"><img src="https://img.shields.io/badge/Discord-Shadow%20HNR-5865F2" alt="Discord" /></a>
   </p>
@@ -50,13 +50,13 @@ Requires only [Docker](https://docs.docker.com/get-docker/) (on Linux/Kali, the 
 
 **Linux / macOS:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ShadowHorn-io/ShadowHorn/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/shadowhorn-project/ShadowHorn/main/scripts/install.sh | sh
 shadowhorn
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/ShadowHorn-io/ShadowHorn/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/shadowhorn-project/ShadowHorn/main/scripts/install.ps1 | iex
 shadowhorn
 ```
 
@@ -78,7 +78,7 @@ shadowhorn profile security@example.com --open
 ### Option 2: Docker Compose (From Source)
 
 ```bash
-git clone https://github.com/ShadowHorn-io/ShadowHorn.git
+git clone https://github.com/shadowhorn-project/ShadowHorn.git
 cd ShadowHorn
 docker compose up -d --build
 ```
@@ -231,7 +231,7 @@ docker compose exec backend python scripts/smoke_e2e.py \
 ## Walkthrough Video & Community
 
 - **Video guide:** [Installation & Basic Usage on YouTube](https://www.youtube.com/watch?v=SGoNOTvT9C0)
-- **Website & Full Documentation:** [shadowhorn-io.github.io](https://shadowhorn-io.github.io/)
+- **Website & Full Documentation:** [shadowhorn-project.github.io](https://shadowhorn-project.github.io/)
 - **Discord:** [Join Shadow HNR](https://discord.gg/AxBskSe5Yb) (`#installation-help`, `#feature-requests`, `#general-chat`)
 
 ## Contributing

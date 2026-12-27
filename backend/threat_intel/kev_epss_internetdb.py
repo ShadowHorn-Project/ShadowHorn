@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import requests
 
-USER_AGENT = "ShadowHorn-CTI/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)"
+USER_AGENT = "ShadowHorn-CTI/1.2 (+https://github.com/shadowhorn-project/ShadowHorn)"
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 EPSS_URL = "https://api.first.org/data/v1/epss"
 INTERNETDB_URL = "https://internetdb.shodan.io"
