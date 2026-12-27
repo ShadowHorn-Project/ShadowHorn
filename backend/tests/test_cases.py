@@ -11,6 +11,7 @@ from cases import (  # noqa: E402
     list_cases,
     render_case_html,
     render_case_markdown,
+    sync_graph_into_case,
     update_case,
 )
 
@@ -147,6 +148,36 @@ class TestPersistentCases(unittest.TestCase):
         md_out = render_case_markdown(c)
         self.assertIn("# ShadowHorn Case Report:", md_out)
         self.assertIn("CVE-2021-44228", md_out)
+
+    def test_sync_graph_into_case_preserves_positions_and_deduplicates(self):
+        c = create_case(
+            self.col,
+            {
+                "title": "Profile: alice",
+                "source_profile_id": "prof_abc123",
+                "nodes": [
+                    {"data": {"id": "root-1", "label": "@alice", "isRoot": True}, "position": {"x": 120, "y": 240}},
+                ],
+                "edges": [],
+            },
+        )
+        synced = sync_graph_into_case(
+            self.col,
+            c["id"],
+            new_nodes=[
+                {"id": "root-1", "label": "@alice", "isRoot": True},
+                {"id": "art-1", "label": "phone: +1-555-0100", "type": "activity"},
+            ],
+            new_edges=[
+                {"id": "e-1", "source": "root-1", "target": "art-1", "relationship": "manual phone"},
+            ],
+            new_trail=[{"time": "12:00:00", "action": "enrich", "target": "alice@corp.com", "summary": "+1 node"}],
+        )
+        self.assertEqual(synced["node_count"], 2)
+        self.assertEqual(synced["edge_count"], 1)
+        root_entry = next(n for n in synced["nodes"] if n["data"]["id"] == "root-1")
+        self.assertEqual(root_entry["position"], {"x": 120, "y": 240})
+        self.assertEqual(synced["source_profile_id"], "prof_abc123")
 
 
 if __name__ == "__main__":

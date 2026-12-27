@@ -40,11 +40,20 @@ from cases import (
     list_cases,
     render_case_html,
     render_case_markdown,
+    sync_graph_into_case,
     update_case,
 )
 from unified_profiler import (
+    apply_profile_updates,
+    enrich_existing_profile_async,
     render_profile_html,
     run_unified_profile_async,
+)
+from ai_engine import (
+    analyze_graph_with_ai,
+    analyze_profile_with_ai,
+    call_llm,
+    list_available_ai_models,
 )
 
 # -----------------------------
@@ -217,6 +226,10 @@ def get_saved_keys():
             "github": "",
             "breachDirectory": "",
             "openRouter": "",
+            "gemini": "",
+            "anthropic": "",
+            "openai": "",
+            "aiModel": "auto",
             "correlationModel": "",
             "virusTotal": "",
             "shodan": "",
@@ -228,6 +241,10 @@ def get_saved_keys():
         "github": doc.get("github", ""),
         "breachDirectory": doc.get("breachDirectory", ""),
         "openRouter": doc.get("openRouter", ""),
+        "gemini": doc.get("gemini", ""),
+        "anthropic": doc.get("anthropic", ""),
+        "openai": doc.get("openai", ""),
+        "aiModel": doc.get("aiModel", "auto") or "auto",
         "correlationModel": doc.get("correlationModel", ""),
         "virusTotal": doc.get("virusTotal", ""),
         "shodan": doc.get("shodan", ""),
@@ -796,6 +813,9 @@ def api_status():
         "github": bool(keys.get("github")),
         "breachDirectory": bool(keys.get("breachDirectory")),
         "openRouter": bool(keys.get("openRouter")),
+        "gemini": bool(keys.get("gemini")),
+        "anthropic": bool(keys.get("anthropic")),
+        "openai": bool(keys.get("openai")),
         "virusTotal": bool(keys.get("virusTotal")),
         "shodan": bool(keys.get("shodan")),
         "abuseIPDB": bool(keys.get("abuseIPDB")),
@@ -1040,6 +1060,10 @@ def save_keys():
             "github": data.get("github", ""),
             "breachDirectory": data.get("breachDirectory", ""),
             "openRouter": data.get("openRouter", ""),
+            "gemini": data.get("gemini", ""),
+            "anthropic": data.get("anthropic", ""),
+            "openai": data.get("openai", ""),
+            "aiModel": data.get("aiModel", "auto") or "auto",
             "correlationModel": data.get("correlationModel", ""),
             "virusTotal": data.get("virusTotal", ""),
             "shodan": data.get("shodan", ""),
@@ -2255,7 +2279,11 @@ def api_profiler_list():
         "target_type": 1,
         "secondary_hint": 1,
         "created_at": 1,
+        "updated_at": 1,
         "elapsed_seconds": 1,
+        "tags": 1,
+        "linked_case_id": 1,
+        "manual_artifacts": 1,
         "correlation.risk_score": 1,
         "correlation.risk_level": 1,
         "correlation.entities.accounts_total": 1,
@@ -2267,6 +2295,9 @@ def api_profiler_list():
         "graph.edge_count": 1,
     }
     docs = list(data_db["unified_profiles"].find({}, proj).sort("created_at", -1).limit(limit))
+    for d in docs:
+        d["artifacts_count"] = len(d.pop("manual_artifacts", None) or [])
+    docs.sort(key=lambda d: d.get("updated_at") or d.get("created_at") or "", reverse=True)
     if q:
         docs = [
             d
@@ -2274,6 +2305,7 @@ def api_profiler_list():
             if q in (d.get("target") or "").lower()
             or q in (d.get("target_type") or "").lower()
             or q in (d.get("secondary_hint") or "").lower()
+            or any(q in str(t).lower() for t in (d.get("tags") or []))
         ]
     return jsonify({"profiles": docs}), 200
 
@@ -2285,6 +2317,88 @@ def api_profiler_get(profile_id):
     if not doc:
         return jsonify({"error": "Profile not found"}), 404
     return jsonify({"status": "success", "profile": doc}), 200
+
+
+@app.route("/api/profiler/profiles/<profile_id>", methods=["PATCH"])
+@require_auth
+def api_profiler_update(profile_id):
+    """Update analyst notes, tags, or manual artifacts on an existing saved profile."""
+    doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
+    if not doc:
+        return jsonify({"error": "Profile not found"}), 404
+    payload = request.get_json() or {}
+    api_keys = get_saved_keys()
+    try:
+        updated = apply_profile_updates(
+            doc,
+            notes=payload.get("notes") if "notes" in payload else None,
+            tags=payload.get("tags") if "tags" in payload else None,
+            add_artifact=payload.get("add_artifact"),
+            remove_artifact_id=payload.get("remove_artifact_id"),
+            api_keys=api_keys,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    data_db["unified_profiles"].replace_one({"id": profile_id}, dict(updated))
+
+    # Sync newly added artifact nodes into the linked Graph Case if it exists
+    linked_cid = updated.get("linked_case_id")
+    if linked_cid:
+        g = updated.get("graph") or {}
+        sync_graph_into_case(
+            data_db["graph_cases"],
+            linked_cid,
+            g.get("nodes") or [],
+            g.get("edges") or [],
+        )
+
+    return jsonify({"status": "success", "profile": updated}), 200
+
+
+@app.route("/api/profiler/profiles/<profile_id>/enrich", methods=["POST"])
+@require_auth
+def api_profiler_enrich(profile_id):
+    """Add a new live clue (username, email, domain, IP, CVE, hash) to an existing saved profile."""
+    doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
+    if not doc:
+        return jsonify({"error": "Profile not found"}), 404
+    payload = request.get_json() or {}
+    clue = (payload.get("clue") or payload.get("target") or "").strip()
+    if not clue:
+        return jsonify({"error": "clue is required"}), 400
+
+    api_keys = get_saved_keys()
+    try:
+        updated, stage_entry = asyncio.run(
+            enrich_existing_profile_async(doc, clue, api_keys=api_keys)
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"Profile enrichment failed: {exc}"}), 500
+
+    data_db["unified_profiles"].replace_one({"id": profile_id}, dict(updated))
+
+    # Auto-sync newly discovered nodes/edges into linked Graph Case if present
+    linked_cid = updated.get("linked_case_id")
+    if linked_cid:
+        g = updated.get("graph") or {}
+        trail_step = {
+            "time": (updated.get("updated_at") or "")[11:19],
+            "action": stage_entry.get("stage", "enrich"),
+            "target": stage_entry.get("target", clue),
+            "summary": stage_entry.get("summary", ""),
+        }
+        sync_graph_into_case(
+            data_db["graph_cases"],
+            linked_cid,
+            g.get("nodes") or [],
+            g.get("edges") or [],
+            new_trail=[trail_step],
+        )
+
+    return jsonify({"status": "success", "profile": updated, "stage": stage_entry}), 200
 
 
 @app.route("/api/profiler/profiles/<profile_id>", methods=["DELETE"])
@@ -2308,22 +2422,38 @@ def api_profiler_report(profile_id):
 @app.route("/api/profiler/profiles/<profile_id>/create-case", methods=["POST"])
 @require_auth
 def api_profiler_create_case(profile_id):
-    """Promote a Unified Target Profile into a persistent Investigation Graph Case."""
+    """Promote or sync a Unified Target Profile into its persistent Investigation Graph Case."""
     doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
     if not doc:
         return jsonify({"error": "Profile not found"}), 404
 
     corr = doc.get("correlation") or {}
-    sev_map = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "CLEAN": "info"}
-    sev = sev_map.get(str(corr.get("risk_level") or "").upper(), "medium")
     g = doc.get("graph") or {}
     nodes = [{"data": n} for n in (g.get("nodes") or [])]
     edges = [{"data": e} for e in (g.get("edges") or [])]
     trail = [
-        {"time": (doc.get("created_at") or "")[11:19], "action": s.get("stage", "stage"), "target": s.get("target", ""), "summary": s.get("summary", "")}
+        {"time": (doc.get("updated_at") or doc.get("created_at") or "")[11:19], "action": s.get("stage", "stage"), "target": s.get("target", ""), "summary": s.get("summary", "")}
         for s in (doc.get("stages") or [])
     ]
+
+    # Reuse existing linked case if it still exists (merge any newly added profile nodes without overwriting positions)
+    existing_cid = doc.get("linked_case_id")
+    if existing_cid:
+        synced = sync_graph_into_case(
+            data_db["graph_cases"],
+            existing_cid,
+            nodes,
+            edges,
+            new_trail=trail,
+        )
+        if synced:
+            return jsonify({"status": "success", "case": synced, "reused": True}), 200
+
+    sev_map = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "CLEAN": "info"}
+    sev = sev_map.get(str(corr.get("risk_level") or "").upper(), "medium")
     notes_lines = []
+    if (doc.get("notes") or "").strip():
+        notes_lines.extend(["Analyst Notes:", doc["notes"].strip(), ""])
     if doc.get("ai_assessment"):
         notes_lines.extend(["AI Assessment:", doc["ai_assessment"], ""])
     if corr.get("risk_factors"):
@@ -2343,14 +2473,113 @@ def api_profiler_create_case(profile_id):
             "description": f"Unified {doc.get('target_type')} profile ({corr.get('risk_level', 'CLEAN')} {corr.get('risk_score', 0)}/100)",
             "severity": sev,
             "status": "open",
-            "tags": [doc.get("target_type") or "osint", "unified-profile"],
+            "tags": list(dict.fromkeys((doc.get("tags") or []) + [doc.get("target_type") or "osint", "unified-profile"])),
             "notes": "\n".join(notes_lines),
             "nodes": nodes,
             "edges": edges,
             "trail": trail,
+            "source_profile_id": profile_id,
         },
     )
-    return jsonify({"status": "success", "case": case_doc}), 201
+    data_db["unified_profiles"].update_one(
+        {"id": profile_id},
+        {"$set": {"linked_case_id": case_doc["id"]}},
+    )
+    return jsonify({"status": "success", "case": case_doc, "reused": False}), 201
+
+
+@app.route("/api/ai/models", methods=["GET"])
+@require_auth
+def api_ai_models():
+    """Return configured AI providers (OpenRouter, Gemini, Claude, OpenAI) and selectable models."""
+    return jsonify(list_available_ai_models(get_saved_keys())), 200
+
+
+@app.route("/api/ai/test", methods=["POST"])
+@require_auth
+def api_ai_test():
+    """Verify the active AI provider/model with a tiny live completion."""
+    payload = request.get_json() or {}
+    model = (payload.get("model") or "").strip() or None
+    keys = get_saved_keys()
+    try:
+        res = call_llm(
+            system_prompt="Reply with exactly OK.",
+            user_prompt="Health check",
+            api_keys=keys,
+            model=model,
+            max_tokens=16,
+            temperature=0.0,
+        )
+        return jsonify({
+            "status": "ok",
+            "provider": res["provider"],
+            "model": res["model"],
+            "reply": res["content"][:80],
+        }), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
+@app.route("/api/graph/ai-analyze", methods=["POST"])
+@require_auth
+def api_graph_ai_analyze():
+    """Run AI Graph Analyst (Gemini, Claude, GPT, DeepSeek via OpenRouter or direct key) on the active graph."""
+    payload = request.get_json() or {}
+    nodes = payload.get("nodes") or []
+    edges = payload.get("edges") or []
+    case_title = str(payload.get("case_title") or "")
+    notes = str(payload.get("notes") or "")
+    model = (payload.get("model") or "").strip() or None
+    keys = get_saved_keys()
+    try:
+        analysis = analyze_graph_with_ai(
+            nodes,
+            edges,
+            case_title=case_title,
+            notes=notes,
+            api_keys=keys,
+            model=model,
+        )
+        return jsonify({"status": "success", "analysis": analysis}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"AI graph analysis failed: {exc}"}), 502
+
+
+@app.route("/api/profiler/profiles/<profile_id>/ai-analyze", methods=["POST"])
+@require_auth
+def api_profiler_ai_analyze(profile_id):
+    """Run or refresh the AI Analyst Assessment on an existing saved profile with any chosen model."""
+    doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
+    if not doc:
+        return jsonify({"error": "Profile not found"}), 404
+    payload = request.get_json() or {}
+    model = (payload.get("model") or "").strip() or None
+    keys = get_saved_keys()
+    try:
+        res = analyze_profile_with_ai(
+            doc["target"],
+            doc["target_type"],
+            doc.get("correlation") or {},
+            notes=doc.get("notes") or "",
+            manual_artifacts=doc.get("manual_artifacts") or [],
+            api_keys=keys,
+            model=model,
+        )
+        if not res:
+            return jsonify({"error": "No AI provider configured or model call failed. Check API keys in Settings."}), 400
+        updated = dict(doc)
+        updated["ai_assessment"] = res["summary"]
+        updated["ai_model_used"] = f"{res['provider']}:{res['model']}"
+        updated["updated_at"] = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        data_db["unified_profiles"].replace_one({"id": profile_id}, dict(updated))
+        return jsonify({"status": "success", "profile": updated, "ai": res}), 200
+    except Exception as exc:
+        return jsonify({"error": f"AI profile analysis failed: {exc}"}), 502
 
 
 @app.route("/api/health", methods=["GET"])

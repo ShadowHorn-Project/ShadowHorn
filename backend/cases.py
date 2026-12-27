@@ -91,6 +91,10 @@ def sanitize_case_payload(payload: dict[str, Any], partial: bool = False) -> dic
             raise ValueError("trail must be a list")
         out["trail"] = trail[:200]
 
+    if "source_profile_id" in payload:
+        spid = str(payload.get("source_profile_id") or "").strip()[:64]
+        out["source_profile_id"] = spid or None
+
     return out
 
 
@@ -125,6 +129,7 @@ def list_cases(
         "tags": 1,
         "node_count": 1,
         "edge_count": 1,
+        "source_profile_id": 1,
         "created_at": 1,
         "updated_at": 1,
     }
@@ -162,6 +167,75 @@ def update_case(collection: Any, case_id: str, payload: dict[str, Any]) -> dict[
 def delete_case(collection: Any, case_id: str) -> bool:
     res = collection.delete_one({"id": case_id})
     return bool(getattr(res, "deleted_count", 0))
+
+
+def sync_graph_into_case(
+    collection: Any,
+    case_id: str,
+    new_nodes: list[dict[str, Any]],
+    new_edges: list[dict[str, Any]],
+    new_trail: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Merge new profile nodes/edges into an existing case without losing saved x/y positions."""
+    existing = get_case(collection, case_id)
+    if not existing:
+        return None
+
+    cur_nodes = list(existing.get("nodes") or [])
+    cur_edges = list(existing.get("edges") or [])
+    cur_trail = list(existing.get("trail") or [])
+
+    existing_node_ids = {
+        (n.get("data") or n).get("id")
+        for n in cur_nodes
+        if isinstance(n, dict) and (n.get("data") or n).get("id")
+    }
+    existing_edge_ids = {
+        (e.get("data") or e).get("id")
+        for e in cur_edges
+        if isinstance(e, dict) and (e.get("data") or e).get("id")
+    }
+
+    added_nodes = 0
+    for raw in new_nodes or []:
+        nd = raw.get("data") if isinstance(raw, dict) and "data" in raw else raw
+        if not isinstance(nd, dict) or not nd.get("id"):
+            continue
+        if nd["id"] not in existing_node_ids:
+            existing_node_ids.add(nd["id"])
+            cur_nodes.append({"data": nd})
+            added_nodes += 1
+
+    added_edges = 0
+    for raw in new_edges or []:
+        ed = raw.get("data") if isinstance(raw, dict) and "data" in raw else raw
+        if not isinstance(ed, dict) or not ed.get("id"):
+            continue
+        if ed["id"] not in existing_edge_ids:
+            existing_edge_ids.add(ed["id"])
+            cur_edges.append({"data": ed})
+            added_edges += 1
+
+    if new_trail:
+        seen_trail = {(t.get("action"), t.get("target"), t.get("summary")) for t in cur_trail}
+        for step in new_trail:
+            sig = (step.get("action"), step.get("target"), step.get("summary"))
+            if sig not in seen_trail:
+                seen_trail.add(sig)
+                cur_trail.insert(0, step)
+
+    if added_nodes == 0 and added_edges == 0 and not new_trail:
+        return existing
+
+    return update_case(
+        collection,
+        case_id,
+        {
+            "nodes": cur_nodes,
+            "edges": cur_edges,
+            "trail": cur_trail[:200],
+        },
+    )
 
 
 def _group_entities(nodes: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:

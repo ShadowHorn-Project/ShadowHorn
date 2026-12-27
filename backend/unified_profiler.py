@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from ai_engine import analyze_profile_with_ai
 from domain_recon import normalize_target, recon_target_async
 from email_osint import analyze_email_async, validate_email
 from graph_pivot import (
@@ -51,6 +52,50 @@ GENERIC_HOST_SKIP = {
     "proton.me",
     "icloud.com",
 }
+
+VALID_ARTIFACT_TYPES = {
+    "note",
+    "email",
+    "domain",
+    "ip",
+    "username",
+    "phone",
+    "alias",
+    "url",
+    "location",
+    "organization",
+    "cve",
+    "hash",
+    "evidence",
+}
+
+
+def _norm_host(val: str) -> str:
+    s = (val or "").strip().lower().rstrip(".")
+    if s.startswith("www."):
+        s = s[4:]
+    return s
+
+
+def _norm_handle(val: str) -> str:
+    return (val or "").strip().lstrip("@").lower()
+
+
+def _collect_username_reports(raw_modules: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return deduplicated list of username reports from either legacy or multi-handle raw_modules."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    candidates: list[dict[str, Any]] = []
+    if isinstance(raw_modules.get("usernames"), list):
+        candidates.extend(r for r in raw_modules["usernames"] if isinstance(r, dict))
+    if isinstance(raw_modules.get("username"), dict):
+        candidates.append(raw_modules["username"])
+    for r in candidates:
+        u = _norm_handle(r.get("username") or "")
+        if u and u not in seen:
+            seen.add(u)
+            out.append(r)
+    return out
 
 
 def _now_iso() -> str:
@@ -107,12 +152,24 @@ def compute_unified_correlation(
     domain_reports: list[dict[str, Any]] | None = None,
     cti_reports: list[dict[str, Any]] | None = None,
     api_keys: dict[str, Any] | None = None,
+    username_reports: list[dict[str, Any]] | None = None,
+    manual_artifacts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Deterministically correlate entities, compute risk score, findings, and recommendations."""
     keys = api_keys or {}
     email_reports = email_reports or []
     domain_reports = domain_reports or []
     cti_reports = cti_reports or []
+    manual_artifacts = manual_artifacts or []
+
+    all_username_reports: list[dict[str, Any]] = []
+    seen_handles: set[str] = set()
+    for ur in (username_reports or []) + ([username_report] if username_report else []):
+        if isinstance(ur, dict):
+            h = _norm_handle(ur.get("username") or "")
+            if h not in seen_handles:
+                seen_handles.add(h)
+                all_username_reports.append(ur)
 
     handles: set[str] = set()
     names: list[str] = []
@@ -127,6 +184,7 @@ def compute_unified_correlation(
     breaches: set[str] = set()
     stealer_hits = 0
     accounts: list[dict[str, Any]] = []
+    seen_account_urls: set[str] = set()
     asns: list[dict[str, Any]] = []
     live_hosts: list[dict[str, Any]] = []
 
@@ -139,11 +197,15 @@ def compute_unified_correlation(
     elif target_type == "ip":
         ips.add(target)
 
-    # Aggregate Username Hunter
-    if username_report:
-        if username_report.get("username"):
-            handles.add(username_report["username"])
-        for p in username_report.get("found_profiles") or []:
+    # Aggregate Username Hunter reports
+    for urep in all_username_reports:
+        if urep.get("username"):
+            handles.add(urep["username"])
+        for p in urep.get("found_profiles") or []:
+            purl = p.get("url") or f"{p.get('site')}:{urep.get('username')}"
+            if purl in seen_account_urls:
+                continue
+            seen_account_urls.add(purl)
             accounts.append({
                 "site": p.get("site"),
                 "category": p.get("category"),
@@ -152,7 +214,7 @@ def compute_unified_correlation(
                 "display_name": (p.get("metadata") or {}).get("display_name"),
                 "bio": (p.get("metadata") or {}).get("bio"),
             })
-        piv = username_report.get("pivots") or {}
+        piv = urep.get("pivots") or {}
         for em in piv.get("emails") or []:
             emails.add(em)
         for nm in piv.get("names") or []:
@@ -165,6 +227,27 @@ def compute_unified_correlation(
             d = _extract_custom_domain(ws)
             if d:
                 domains.add(d)
+
+    # Fold analyst-saved manual artifacts into correlated entity sets
+    for art in manual_artifacts:
+        atype = str(art.get("type") or "note").strip().lower()
+        aval = str(art.get("value") or "").strip()
+        if not aval:
+            continue
+        if atype == "email":
+            emails.add(aval.lower())
+        elif atype == "domain":
+            d = _extract_custom_domain(aval) or _norm_host(aval)
+            if d:
+                domains.add(d)
+        elif atype == "ip":
+            ips.add(aval)
+        elif atype in ("username", "alias"):
+            handles.add(aval.lstrip("@"))
+        elif atype == "location" and aval not in locations:
+            locations.append(aval)
+        elif atype == "cve":
+            cves.add(aval.upper())
 
     # Aggregate Email Intel
     weak_mail_domains: list[str] = []
@@ -224,13 +307,22 @@ def compute_unified_correlation(
     # Aggregate CTI Lookups
     max_cti_score = 0
     for cr in cti_reports:
+        ioc_val = str(cr.get("ioc") or "").strip()
+        ioc_kind = str(cr.get("ioc_type") or "").strip().lower()
+        if ioc_kind == "cve" or ioc_val.upper().startswith("CVE-"):
+            cves.add(ioc_val.upper())
+        elif ioc_kind == "ip" and ioc_val:
+            ips.add(ioc_val)
+        elif ioc_kind == "domain" and ioc_val:
+            domains.add(_norm_host(ioc_val))
         ts = cr.get("threat_score") or {}
         sc = int(ts.get("score") or 0)
         if sc > max_cti_score:
             max_cti_score = sc
         sources = cr.get("sources") or {}
-        if (sources.get("cisa_kev") or {}).get("in_kev"):
-            kev_cves.append(cr.get("ioc") or "")
+        if (sources.get("cisa_kev") or {}).get("in_kev") and ioc_val:
+            kev_cves.append(ioc_val.upper())
+            cves.add(ioc_val.upper())
         idb = sources.get("internetdb") or {}
         for pt in idb.get("ports") or []:
             ports.add(int(pt))
@@ -345,6 +437,9 @@ def compute_unified_correlation(
         ("abuseIPDB", "AbuseIPDB API"),
         ("alienVaultOTX", "AlienVault OTX API"),
         ("openRouter", "OpenRouter AI"),
+        ("gemini", "Google Gemini AI"),
+        ("anthropic", "Anthropic Claude AI"),
+        ("openai", "OpenAI API"),
         ("breachDirectory", "BreachDirectory API"),
     ]:
         if str(keys.get(k) or "").strip():
@@ -438,8 +533,10 @@ def _build_unified_graph(
     email_reports: list[dict[str, Any]],
     domain_reports: list[dict[str, Any]],
     cti_reports: list[dict[str, Any]],
+    username_reports: list[dict[str, Any]] | None = None,
+    manual_artifacts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Assemble all correlated stages into one deduplicated Cytoscape graph."""
+    """Assemble all correlated stages & manual artifacts into one deduplicated Cytoscape graph."""
     root_id = f"profile-root-{re.sub(r'[^a-z0-9]+', '-', target.lower()).strip('-')}"
     root_type = "username" if target_type == "username" else ("email" if target_type == "email" else "threat_intel")
     root_node: dict[str, Any] = {
@@ -461,32 +558,178 @@ def _build_unified_graph(
         for e in g.get("edges") or []:
             edges_by_id.setdefault(e["id"], e)
 
-    if username_report:
-        merge(build_username_pivot_graph(root_id, username_report, max_profiles=20))
+    def ensure_linked_node(node_id: str, node_data: dict[str, Any], relationship: str) -> str:
+        nodes_by_id.setdefault(node_id, node_data)
+        if node_id != root_id:
+            eid = f"pedge-clue-{node_id}"
+            edges_by_id.setdefault(
+                eid,
+                {"id": eid, "source": root_id, "target": node_id, "relationship": relationship},
+            )
+        return node_id
 
-    for er in email_reports:
-        em = er.get("email") or ""
-        src_id = root_id if target_type == "email" and em == target else next(
-            (nid for nid, nd in nodes_by_id.items() if (nd.get("fullIoc") or nd.get("label")) == em),
-            root_id,
-        )
-        merge(build_email_pivot_graph(src_id, er))
+    def find_node_by_handle(handle: str) -> str | None:
+        want = _norm_handle(handle)
+        if not want:
+            return None
+        if target_type == "username" and _norm_handle(target) == want:
+            return root_id
+        for nid, nd in nodes_by_id.items():
+            if nd.get("type") == "username" and (
+                _norm_handle(nd.get("fullIoc") or "") == want
+                or _norm_handle(nd.get("label") or "") == want
+            ):
+                return nid
+        return None
 
-    for dr in domain_reports:
-        dom = dr.get("target") or ""
-        src_id = root_id if target_type in ("domain", "ip") and dom == target else next(
-            (nid for nid, nd in nodes_by_id.items() if (nd.get("fullIoc") or nd.get("label")) == dom),
-            root_id,
-        )
-        merge(build_domain_pivot_graph(src_id, dr))
+    def find_node_by_email(em: str) -> str | None:
+        want = (em or "").strip().lower()
+        if not want:
+            return None
+        if target_type == "email" and target.lower() == want:
+            return root_id
+        for nid, nd in nodes_by_id.items():
+            if (nd.get("fullIoc") or nd.get("label") or "").strip().lower() == want:
+                return nid
+        return None
+
+    def find_node_by_host(dom: str) -> str | None:
+        want = _norm_host(dom)
+        if not want:
+            return None
+        if target_type in ("domain", "ip") and _norm_host(target) == want:
+            return root_id
+        for nid, nd in nodes_by_id.items():
+            cand_ioc = _norm_host(nd.get("fullIoc") or "")
+            cand_lbl = _norm_host(nd.get("label") or "")
+            if cand_ioc == want or cand_lbl == want:
+                return nid
+        return None
+
+    all_username_reports: list[dict[str, Any]] = []
+    seen_u: set[str] = set()
+    for ur in (username_reports or []) + ([username_report] if username_report else []):
+        if isinstance(ur, dict):
+            h = _norm_handle(ur.get("username") or "")
+            if h and h not in seen_u:
+                seen_u.add(h)
+                all_username_reports.append(ur)
+
+    def merge_usernames() -> None:
+        for urep in all_username_reports:
+            uname = (urep.get("username") or "").strip()
+            src_id = find_node_by_handle(uname)
+            if not src_id and uname:
+                nid = f"clue-username-{re.sub(r'[^a-z0-9]+', '-', uname.lower()).strip('-')}"
+                src_id = ensure_linked_node(
+                    nid,
+                    {"id": nid, "label": f"@{uname}", "type": "username", "fullIoc": uname, "brandColor": "#3b82f6"},
+                    "linked handle",
+                )
+            merge(build_username_pivot_graph(src_id or root_id, urep, max_profiles=20))
+
+    def merge_emails() -> None:
+        for er in email_reports:
+            em = (er.get("email") or "").strip()
+            src_id = find_node_by_email(em)
+            if not src_id and em:
+                nid = f"clue-email-{re.sub(r'[^a-z0-9]+', '-', em.lower()).strip('-')}"
+                src_id = ensure_linked_node(
+                    nid,
+                    {"id": nid, "label": em, "type": "email", "fullIoc": em, "brandColor": "#ec4899"},
+                    "added clue",
+                )
+            merge(build_email_pivot_graph(src_id or root_id, er))
+
+    def merge_domains() -> None:
+        for dr in domain_reports:
+            dom = (dr.get("target") or "").strip()
+            dtype = dr.get("target_type") or "domain"
+            src_id = find_node_by_host(dom)
+            if not src_id and dom:
+                nid = f"clue-{dtype}-{re.sub(r'[^a-z0-9]+', '-', dom.lower()).strip('-')}"
+                src_id = ensure_linked_node(
+                    nid,
+                    {
+                        "id": nid,
+                        "label": dom,
+                        "type": "threat_intel",
+                        "ioc_type": dtype,
+                        "fullIoc": dom,
+                        "brandColor": "#6366f1" if dtype == "ip" else "#8b5cf6",
+                    },
+                    "added clue",
+                )
+            merge(build_domain_pivot_graph(src_id or root_id, dr))
+
+    # Merge in causal order so discovered intermediate nodes exist before their children attach
+    if target_type == "email":
+        merge_emails()
+        merge_usernames()
+        merge_domains()
+    elif target_type in ("domain", "ip"):
+        merge_domains()
+        merge_emails()
+        merge_usernames()
+    else:
+        merge_usernames()
+        merge_emails()
+        merge_domains()
 
     for cr in cti_reports:
-        ioc = cr.get("ioc") or ""
-        src_id = next(
-            (nid for nid, nd in nodes_by_id.items() if (nd.get("fullIoc") or nd.get("label")) == ioc),
-            root_id,
-        )
-        merge(build_cti_pivot_graph(src_id, cr))
+        ioc = (cr.get("ioc") or "").strip()
+        ioc_type = cr.get("ioc_type") or detect_ioc_type(ioc)
+        src_id = find_node_by_host(ioc)
+        if not src_id and ioc:
+            nid = f"clue-cti-{re.sub(r'[^a-z0-9]+', '-', ioc.lower()).strip('-')}"
+            src_id = ensure_linked_node(
+                nid,
+                {
+                    "id": nid,
+                    "label": ioc[:40],
+                    "type": "threat_intel",
+                    "ioc_type": ioc_type if ioc_type != "unknown" else "threat_intel",
+                    "fullIoc": ioc,
+                    "brandColor": "#ef4444" if ioc_type == "cve" else "#f97316",
+                },
+                "threat intel clue",
+            )
+        merge(build_cti_pivot_graph(src_id or root_id, cr))
+
+    # Attach analyst-saved manual artifacts onto the graph
+    for art in manual_artifacts or []:
+        art_id = art.get("id") or uuid.uuid4().hex[:8]
+        atype = str(art.get("type") or "note").strip().lower()
+        aval = str(art.get("value") or "").strip()
+        anote = str(art.get("note") or "").strip()
+        if not aval:
+            continue
+        nid = f"artifact-{art_id}"
+        if atype == "email":
+            existing = find_node_by_email(aval)
+            if existing:
+                continue
+            nd = {"id": nid, "label": aval[:44], "type": "email", "fullIoc": aval, "description": anote or "Analyst-added email"}
+        elif atype in ("domain", "ip", "cve", "hash"):
+            existing = find_node_by_host(aval)
+            if existing:
+                continue
+            nd = {"id": nid, "label": aval[:44], "type": "threat_intel", "ioc_type": atype, "fullIoc": aval, "description": anote or f"Analyst-added {atype}"}
+        elif atype in ("username", "alias"):
+            existing = find_node_by_handle(aval)
+            if existing:
+                continue
+            clean_h = aval.lstrip("@")
+            nd = {"id": nid, "label": f"@{clean_h}"[:44], "type": "username", "fullIoc": clean_h, "description": anote or f"Analyst-added {atype}"}
+        elif atype == "location":
+            nd = {"id": nid, "label": aval[:44], "type": "location", "location": aval, "description": anote or "Analyst-added location"}
+        elif atype == "organization":
+            nd = {"id": nid, "label": aval[:44], "type": "connection", "description": anote or "Analyst-added organization"}
+        elif atype == "url":
+            nd = {"id": nid, "label": aval.replace("https://", "").replace("http://", "")[:44], "type": "source", "url": aval, "fullIoc": aval, "description": anote or "Analyst-added reference URL"}
+        else:
+            nd = {"id": nid, "label": f"{atype}: {aval}"[:44], "type": "activity", "fullIoc": aval, "description": anote or f"Analyst-added {atype}"}
+        ensure_linked_node(nid, nd, f"manual {atype}")
 
     return {
         "nodes": list(nodes_by_id.values()),
@@ -638,9 +881,15 @@ async def run_unified_profile_async(
         api_keys=keys,
     )
 
-    ai_assessment = await asyncio.to_thread(
-        _optional_ai_brief, clean_target, target_type, correlation, str(keys.get("openRouter") or "")
+    ai_res = await asyncio.to_thread(
+        analyze_profile_with_ai,
+        clean_target,
+        target_type,
+        correlation,
+        api_keys=keys,
     )
+    ai_assessment = ai_res["summary"] if ai_res else None
+    ai_model_used = f"{ai_res['provider']}:{ai_res['model']}" if ai_res else None
 
     graph = _build_unified_graph(
         clean_target, target_type, username_report, email_reports, domain_reports, cti_reports
@@ -653,10 +902,16 @@ async def run_unified_profile_async(
         "target_type": target_type,
         "secondary_hint": secondary_hint.strip() if secondary_hint else "",
         "created_at": now,
+        "updated_at": now,
         "elapsed_seconds": round(time.perf_counter() - started, 2),
+        "notes": "",
+        "tags": [target_type],
+        "manual_artifacts": [],
+        "linked_case_id": None,
         "stages": stages,
         "correlation": correlation,
         "ai_assessment": ai_assessment,
+        "ai_model_used": ai_model_used,
         "graph": {
             "nodes": graph["nodes"],
             "edges": graph["edges"],
@@ -665,11 +920,193 @@ async def run_unified_profile_async(
         },
         "raw_modules": {
             "username": username_report,
+            "usernames": [username_report] if username_report else [],
             "emails": email_reports,
             "domains": domain_reports,
             "cti": cti_reports,
         },
     }
+
+
+def _recompute_profile_derived(profile: dict[str, Any], api_keys: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Recompute correlation & unified graph for an existing saved profile in-place."""
+    raw = profile.get("raw_modules") or {}
+    username_reports = _collect_username_reports(raw)
+    email_reports = list(raw.get("emails") or [])
+    domain_reports = list(raw.get("domains") or [])
+    cti_reports = list(raw.get("cti") or [])
+    manual_artifacts = list(profile.get("manual_artifacts") or [])
+
+    correlation = compute_unified_correlation(
+        target=profile["target"],
+        target_type=profile["target_type"],
+        username_reports=username_reports,
+        email_reports=email_reports,
+        domain_reports=domain_reports,
+        cti_reports=cti_reports,
+        api_keys=api_keys,
+        manual_artifacts=manual_artifacts,
+    )
+    graph = _build_unified_graph(
+        target=profile["target"],
+        target_type=profile["target_type"],
+        username_report=None,
+        username_reports=username_reports,
+        email_reports=email_reports,
+        domain_reports=domain_reports,
+        cti_reports=cti_reports,
+        manual_artifacts=manual_artifacts,
+    )
+
+    updated = dict(profile)
+    updated["updated_at"] = _now_iso()
+    updated["correlation"] = correlation
+    updated["graph"] = {
+        "nodes": graph["nodes"],
+        "edges": graph["edges"],
+        "node_count": len(graph["nodes"]),
+        "edge_count": len(graph["edges"]),
+    }
+    return updated
+
+
+def apply_profile_updates(
+    profile: dict[str, Any],
+    *,
+    notes: str | None = None,
+    tags: list[str] | str | None = None,
+    add_artifact: dict[str, Any] | None = None,
+    remove_artifact_id: str | None = None,
+    api_keys: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Save analyst notes, tags, or manual artifacts onto an existing Unified Profile."""
+    updated = dict(profile)
+    updated.setdefault("notes", "")
+    updated.setdefault("tags", [profile.get("target_type") or "osint"])
+    artifacts = list(updated.get("manual_artifacts") or [])
+
+    if notes is not None:
+        updated["notes"] = str(notes)[:50000]
+
+    if tags is not None:
+        raw_tags = [t.strip() for t in tags.split(",")] if isinstance(tags, str) else list(tags)
+        clean_tags: list[str] = []
+        seen: set[str] = set()
+        for t in raw_tags:
+            ct = str(t).strip().lower()[:40]
+            if ct and ct not in seen:
+                seen.add(ct)
+                clean_tags.append(ct)
+        updated["tags"] = clean_tags[:20]
+
+    if add_artifact is not None:
+        atype = str(add_artifact.get("type") or "note").strip().lower()
+        if atype not in VALID_ARTIFACT_TYPES:
+            raise ValueError(f"Invalid artifact type {atype!r}")
+        aval = str(add_artifact.get("value") or "").strip()[:500]
+        if not aval:
+            raise ValueError("Artifact value is required")
+        anote = str(add_artifact.get("note") or "").strip()[:1000]
+        artifacts.insert(
+            0,
+            {
+                "id": f"art_{uuid.uuid4().hex[:8]}",
+                "type": atype,
+                "value": aval,
+                "note": anote,
+                "added_at": _now_iso(),
+            },
+        )
+        updated["manual_artifacts"] = artifacts[:200]
+
+    if remove_artifact_id:
+        updated["manual_artifacts"] = [a for a in artifacts if a.get("id") != remove_artifact_id]
+
+    return _recompute_profile_derived(updated, api_keys=api_keys)
+
+
+async def enrich_existing_profile_async(
+    profile: dict[str, Any],
+    clue: str,
+    api_keys: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Run live OSINT/recon/CTI on a new clue and merge results into an existing saved profile."""
+    raw_clue = refang(clue or "").strip()
+    if not raw_clue:
+        raise ValueError("Clue value is required")
+
+    keys = api_keys or {}
+    gh_token = str(keys.get("github") or "").strip()
+    raw_modules = dict(profile.get("raw_modules") or {})
+    username_reports = _collect_username_reports(raw_modules)
+    email_reports = list(raw_modules.get("emails") or [])
+    domain_reports = list(raw_modules.get("domains") or [])
+    cti_reports = list(raw_modules.get("cti") or [])
+    stages = list(profile.get("stages") or [])
+
+    ioc_kind = detect_ioc_type(raw_clue)
+    stage_entry: dict[str, str]
+
+    if ioc_kind in ("cve", "hash"):
+        cres = await asyncio.to_thread(lookup_ioc, raw_clue, keys)
+        if not isinstance(cres, dict) or cres.get("error"):
+            raise ValueError(cres.get("error") if isinstance(cres, dict) else "Threat intel lookup failed")
+        cti_reports = [c for c in cti_reports if (c.get("ioc") or "").lower() != (cres.get("ioc") or "").lower()]
+        cti_reports.append(cres)
+        ts = cres.get("threat_score") or {}
+        stage_entry = {
+            "stage": "Appended Threat Intel",
+            "target": cres.get("ioc") or raw_clue,
+            "summary": f"Score {ts.get('score', 0)}/100 ({ts.get('severity', 'unknown')})",
+        }
+    else:
+        clean_val, kind = detect_profile_target(raw_clue)
+        if kind == "username":
+            urep = await hunt_username_async(clean_val)
+            username_reports = [u for u in username_reports if _norm_handle(u.get("username") or "") != _norm_handle(clean_val)]
+            username_reports.append(urep)
+            stage_entry = {
+                "stage": "Appended Username Hunt",
+                "target": clean_val,
+                "summary": f"{urep['total_found']}/{urep['total_checked']} accounts found",
+            }
+        elif kind == "email":
+            erep = await analyze_email_async(clean_val, github_token=gh_token)
+            email_reports = [e for e in email_reports if (e.get("email") or "").lower() != clean_val.lower()]
+            email_reports.append(erep)
+            stage_entry = {
+                "stage": "Appended Email Intel",
+                "target": clean_val,
+                "summary": f"Risk {erep['risk_level']} ({erep['risk_score']}/100), {erep['breaches']['breach_count']} breaches",
+            }
+        else:  # domain or ip
+            drep = await recon_target_async(clean_val)
+            domain_reports = [d for d in domain_reports if _norm_host(d.get("target") or "") != _norm_host(clean_val)]
+            domain_reports.append(drep)
+            s = drep.get("summary") or {}
+            stage_entry = {
+                "stage": "Appended Infra Recon",
+                "target": clean_val,
+                "summary": f"{len(s.get('resolved_ips') or [])} IPs, {len(s.get('open_ports') or [])} ports, {len(s.get('cves') or [])} CVEs",
+            }
+            # Also enrich domain/IP with CTI feeds
+            cres = await asyncio.to_thread(lookup_ioc, clean_val, keys)
+            if isinstance(cres, dict) and not cres.get("error"):
+                cti_reports = [c for c in cti_reports if (c.get("ioc") or "").lower() != (cres.get("ioc") or "").lower()]
+                cti_reports.append(cres)
+
+    stages.append(stage_entry)
+    merged = dict(profile)
+    merged["stages"] = stages
+    merged["raw_modules"] = {
+        "username": username_reports[0] if username_reports else None,
+        "usernames": username_reports,
+        "emails": email_reports,
+        "domains": domain_reports,
+        "cti": cti_reports,
+    }
+    updated = _recompute_profile_derived(merged, api_keys=keys)
+    return updated, stage_entry
 
 
 def render_profile_html(profile: dict[str, Any]) -> str:
@@ -695,6 +1132,24 @@ def render_profile_html(profile: dict[str, Any]) -> str:
     ai_html = (
         f"<section><h2>AI Analyst Assessment</h2><p class='prose'>{esc(profile['ai_assessment'])}</p></section>"
         if profile.get("ai_assessment")
+        else ""
+    )
+
+    notes_html = (
+        f"<section><h2>Analyst Notes</h2><pre style='white-space:pre-wrap;font-size:13px;background:#fafafa;padding:12px;border:1px solid #e4e4e7;border-radius:6px'>{esc(profile['notes'])}</pre></section>"
+        if (profile.get("notes") or "").strip()
+        else ""
+    )
+
+    art_rows = "".join(
+        f"<tr><td class='mono'>{esc(a.get('type'))}</td><td class='mono'>{esc(a.get('value'))}</td>"
+        f"<td>{esc(a.get('note') or '—')}</td><td class='mono'>{esc((a.get('added_at') or '')[:10])}</td></tr>"
+        for a in (profile.get("manual_artifacts") or [])
+    )
+    art_html = (
+        f"<section><h2>Analyst-Added Artifacts &amp; Clues ({len(profile.get('manual_artifacts') or [])})</h2>"
+        f"<table><thead><tr><th>Type</th><th>Value</th><th>Note</th><th>Added</th></tr></thead><tbody>{art_rows}</tbody></table></section>"
+        if art_rows
         else ""
     )
 
@@ -748,6 +1203,8 @@ def render_profile_html(profile: dict[str, Any]) -> str:
     <div class="stat"><div class="stat-label">Breaches</div><div class="stat-val">{len(ent.get('breaches') or [])}</div></div>
   </div>
   {ai_html}
+  {notes_html}
+  {art_html}
   <section><h2>Correlated Risk Findings</h2><ul>{factors_html}</ul></section>
   <section><h2>Recommended Actions</h2><ul>{recs_html}</ul></section>
   {f"<section><h2>Discovered Accounts ({len(corr.get('accounts') or [])})</h2><table><thead><tr><th>Platform</th><th>Category</th><th>Name</th><th>URL</th></tr></thead><tbody>{acc_rows}</tbody></table></section>" if acc_rows else ""}

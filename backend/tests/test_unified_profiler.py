@@ -5,6 +5,8 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from unified_profiler import (  # noqa: E402
+    _build_unified_graph,
+    apply_profile_updates,
     compute_unified_correlation,
     detect_profile_target,
     render_profile_html,
@@ -92,6 +94,82 @@ class TestUnifiedProfiler(unittest.TestCase):
         })
         self.assertNotIn("<script>alert(1)</script>", html_out)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_out)
+
+    def test_build_unified_graph_causal_order_and_www_dedup(self):
+        # Email target -> GitHub discovered handle -> social profiles should attach to @handle, not email root
+        g = _build_unified_graph(
+            target="dev@example.org",
+            target_type="email",
+            username_report={
+                "username": "devhandle",
+                "found_profiles": [
+                    {"site": "Reddit", "category": "Social", "url": "https://reddit.com/u/devhandle"},
+                ],
+                "pivots": {"websites": ["https://www.example.org/blog"]},
+            },
+            email_reports=[
+                {
+                    "email": "dev@example.org",
+                    "domain_info": {"domain": "example.org", "domain_type": "custom_or_corporate"},
+                    "github": {"accounts": [{"username": "devhandle", "url": "https://github.com/devhandle"}]},
+                }
+            ],
+            domain_reports=[
+                {
+                    "target": "example.org",
+                    "target_type": "domain",
+                    "summary": {"resolved_ips": ["93.184.216.34"], "open_ports": [443], "cves": []},
+                }
+            ],
+            cti_reports=[],
+        )
+        nodes_by_id = {n["id"]: n for n in g["nodes"]}
+        gh_node = next((n for n in g["nodes"] if n.get("label") == "@devhandle"), None)
+        reddit_node = next((n for n in g["nodes"] if n.get("label") == "Reddit"), None)
+        self.assertIsNotNone(gh_node)
+        self.assertIsNotNone(reddit_node)
+        # Edge to Reddit must originate from @devhandle, not from the email root
+        reddit_edges = [e for e in g["edges"] if e["target"] == reddit_node["id"]]
+        self.assertTrue(any(e["source"] == gh_node["id"] for e in reddit_edges))
+        # Only one example.org domain node despite www.example.org website pivot
+        example_dom_nodes = [
+            n for n in nodes_by_id.values()
+            if (n.get("fullIoc") or "").lower().lstrip("www.") == "example.org"
+            and n.get("ioc_type") == "domain"
+        ]
+        self.assertEqual(len(example_dom_nodes), 1)
+
+    def test_apply_profile_updates_persists_notes_tags_artifacts_and_graph(self):
+        base_profile = {
+            "id": "prof_test123",
+            "target": "alice",
+            "target_type": "username",
+            "created_at": "2026-12-25T00:00:00Z",
+            "updated_at": "2026-12-25T00:00:00Z",
+            "notes": "",
+            "tags": ["username"],
+            "manual_artifacts": [],
+            "stages": [],
+            "raw_modules": {"username": None, "usernames": [], "emails": [], "domains": [], "cti": []},
+        }
+        updated = apply_profile_updates(
+            base_profile,
+            notes="Verified alias <script>bad()</script>",
+            tags="osint, VIP, osint",
+            add_artifact={"type": "phone", "value": "+1-555-0100", "note": "Listed on PDF metadata"},
+        )
+        self.assertEqual(updated["tags"], ["osint", "vip"])
+        self.assertEqual(len(updated["manual_artifacts"]), 1)
+        self.assertTrue(any("phone: +1-555-0100" in n.get("label", "") for n in updated["graph"]["nodes"]))
+
+        html_out = render_profile_html(updated)
+        self.assertIn("+1-555-0100", html_out)
+        self.assertNotIn("<script>bad()</script>", html_out)
+
+        art_id = updated["manual_artifacts"][0]["id"]
+        after_rm = apply_profile_updates(updated, remove_artifact_id=art_id)
+        self.assertEqual(len(after_rm["manual_artifacts"]), 0)
+        self.assertFalse(any("phone: +1-555-0100" in n.get("label", "") for n in after_rm["graph"]["nodes"]))
 
 
 if __name__ == "__main__":
