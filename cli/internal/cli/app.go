@@ -100,6 +100,10 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdRestart(ctx, rest)
 	case "status", "ps":
 		return a.cmdStatus(ctx, rest)
+	case "scan", "hunt", "recon":
+		return a.cmdScan(ctx, rest, false)
+	case "profile":
+		return a.cmdScan(ctx, rest, true)
 	case "doctor":
 		return a.cmdDoctor(ctx, rest)
 	case "logs":
@@ -803,6 +807,8 @@ Commands:
   stop       Stop all services (keeps all MongoDB & OSINT data)
   restart    Restart all services
   status     Show live container status, health check, and URLs
+  scan       Fast terminal OSINT/recon/IOC scan (<target> [--profile] [--open] [--json])
+  profile    Build a full correlated Unified Target Profile (<target> [--hint] [--open] [--json])
   doctor     Diagnose Docker, Compose, ports, config, and health (--fix to auto-repair)
   logs       View service logs (usage: shadowhorn logs [backend|frontend|mongo] [-f])
   creds      Show login URL/credentials (--reveal) or reset password (creds reset)
@@ -814,11 +820,12 @@ Commands:
 
 Examples:
   shadowhorn                     # One-time setup on first run, instant launch thereafter
+  shadowhorn scan torvalds       # Hunt 350+ sites right in your terminal
+  shadowhorn scan nmap.org --open # Recon domain & open interactive Tree Graph in browser
+  shadowhorn profile torvalds --open # Full correlated profile + AI brief + Graph Case
+  shadowhorn scan CVE-2021-44228 --json
   shadowhorn init --yes          # Unattended setup with defaults
-  shadowhorn init --build        # Build from a local git clone of ShadowHorn
-  shadowhorn config set port 9090
-  shadowhorn creds reset
-  shadowhorn doctor
+  shadowhorn doctor --fix
 `, a.Build.Version)
 }
 
