@@ -202,22 +202,6 @@ const Login = ({ onLogin }) => {
               {loading ? "Signing in..." : "Sign in"}
             </button>
           </form>
-
-          <div
-            className={`pt-4 border-t text-[12px] leading-relaxed ${
-              isDark ? "border-[#20222b] text-zinc-400" : "border-zinc-200 text-zinc-500"
-            }`}
-          >
-            Default user: <span className="font-mono font-medium">shadowhorn</span>. Installed via CLI? Run{" "}
-            <code
-              className={`px-1.5 py-0.5 rounded font-mono text-[11px] border ${
-                isDark ? "bg-[#16181f] border-[#262934] text-zinc-200" : "bg-zinc-100 border-zinc-200 text-zinc-800"
-              }`}
-            >
-              shadowhorn creds --reveal
-            </code>
-            .
-          </div>
         </div>
 
         <p className={`text-center text-[11px] ${mutedCls}`}>

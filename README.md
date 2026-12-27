@@ -62,6 +62,8 @@ shadowhorn
 
 On first run, `shadowhorn` runs a short setup wizard, generates a unique `JWT_SECRET` and initial admin password in `~/.shadowhorn/`, starts the containers, waits for `/api/health`, and opens `http://127.0.0.1:8080`.
 
+> **First-Time Credentials:** Default user: `shadowhorn`. Installed via CLI? Run `shadowhorn creds --reveal` to display your generated password (and `shadowhorn login` if you later change it in the Web UI).
+
 Once running, you can scan targets directly from your terminal:
 
 ```bash
