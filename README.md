@@ -3,7 +3,7 @@
 
   <h1>ShadowHorn</h1>
 
-  <p><strong>Self-hosted OSINT, Attack-Surface Recon, and Cyber Threat Intelligence platform with interactive entity graphs, multi-provider AI analysis, and a fast Go CLI.</strong></p>
+  <p><strong>Open-Source OSINT, Attack-Surface Recon, and Cyber Threat Intelligence platform with interactive entity graphs, multi-provider AI analysis, and a fast Go CLI.</strong></p>
 
   <p>
     <a href="https://shadowhorn-io.github.io/">Website &amp; Docs</a> &middot;
@@ -27,7 +27,7 @@
 
 ## Overview
 
-Most open-source intelligence workflows fragment across half a dozen terminal scripts, browser tabs, spreadsheets, and separate threat-intel portals. **ShadowHorn** puts the full investigation loop in one self-hosted stack:
+Most open-source intelligence workflows fragment across half a dozen terminal scripts, browser tabs, spreadsheets, and separate threat-intel portals. **ShadowHorn** puts the full investigation loop in one unified platform:
 
 - **Keyless recon out of the box** — 454-site username enumeration (94 JSON API-backed), email posture & breach intelligence, and passive/active domain attack-surface recon run immediately with zero API keys.
 - **One persistent dossier per target** — the Unified Target Profiler correlates handles, emails, domains, IPs, and CVEs into an editable profile with analyst notes, tags, manual artifacts, and incremental re-enrichment.

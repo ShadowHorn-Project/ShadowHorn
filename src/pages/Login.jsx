@@ -221,7 +221,7 @@ const Login = ({ onLogin }) => {
         </div>
 
         <p className={`text-center text-[11px] ${mutedCls}`}>
-          ShadowHorn &middot; Local Self-Hosted Instance
+          ShadowHorn &middot; OSINT &amp; Threat Intelligence Platform
         </p>
       </div>
     </div>

@@ -19,7 +19,7 @@ const About = () => {
           <div>
             <h1 className="text-xl font-semibold tracking-tight">About ShadowHorn</h1>
             <p className={`text-[13px] mt-0.5 ${mutedCls}`}>
-              Self-hosted OSINT, Attack-Surface Reconnaissance, and Cyber Threat Intelligence Workbench.
+              Open-Source OSINT, Attack-Surface Reconnaissance, and Cyber Threat Intelligence Platform.
             </p>
           </div>
 
@@ -44,7 +44,7 @@ const About = () => {
                   body: "Single and bulk defanged log IOC extraction with CISA KEV active-exploitation status, FIRST EPSS scoring, Shodan InternetDB, NVD, and standard STIX 2.1 JSON / RFC-4180 CSV export.",
                 },
                 {
-                  title: "Self-Hosted & Local First",
+                  title: "Private & Local First",
                   body: "Deployed via the standalone shadowhorn CLI and Docker Compose with local MongoDB persistence, JWT authentication, and optional connectors for VirusTotal, Shodan, AbuseIPDB, AlienVault OTX, GitHub, and OpenRouter.",
                 },
               ].map((item) => (
