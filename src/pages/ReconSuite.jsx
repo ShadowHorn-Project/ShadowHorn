@@ -536,7 +536,7 @@ const ReconSuite = () => {
 
               {hunterLoading && (
                 <InlineProgress
-                  label={`Querying ${selectedCategories.length ? "selected" : catalog?.total_sites || 126} platforms for ${usernameInput}...`}
+                  label={`Querying ${selectedCategories.length ? "selected" : catalog?.total_sites || 454} platforms for ${usernameInput}...`}
                   isDark={isDark}
                 />
               )}

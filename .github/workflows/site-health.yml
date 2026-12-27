@@ -1,0 +1,41 @@
+name: Username Site Health Check
+
+on:
+  schedule:
+    # Run every Monday at 06:00 UTC to catch drifted site signatures / false positives
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site-health:
+    name: Audit Username Catalog (350+ Sites)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install aiohttp
+        run: pip install --no-cache-dir aiohttp
+
+      - name: Run live false-positive & core detection audit
+        run: |
+          python backend/scripts/check_username_sites.py \
+            --real-user torvalds \
+            --max-fp 8 \
+            --json-report site-health-report.json
+
+      - name: Upload health audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: username-site-health-report
+          path: site-health-report.json
+          retention-days: 30

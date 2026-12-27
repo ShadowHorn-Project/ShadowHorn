@@ -32,8 +32,8 @@ META_TAG_RE = re.compile(r"<meta\s+([^>]+)>", re.IGNORECASE)
 ATTR_RE = re.compile(r'([a-zA-Z0-9:_-]+)\s*=\s*["\']([^"\']*)["\']')
 
 MAX_BODY_BYTES = 128 * 1024
-DEFAULT_CONCURRENCY = 35
-DEFAULT_TIMEOUT = 8.0
+DEFAULT_CONCURRENCY = 55
+DEFAULT_TIMEOUT = 7.0
 
 # Generic soft-404 login/error redirect paths that indicate a missing account.
 SOFT_404_REDIRECT_MARKERS = ("/login", "/signin", "/sign_in", "/404", "/not-found", "/error")

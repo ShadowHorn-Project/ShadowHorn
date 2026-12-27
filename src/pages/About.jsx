@@ -33,7 +33,7 @@ const About = () => {
               {[
                 {
                   title: "Recon Suite",
-                  body: "126+ platform async username search, 7-probe keyless email intelligence (DNS, Gravatar, OpenPGP, breaches, stealers, GitHub), and full domain/attack-surface probing (multi-source subdomains, live HTTP tech fingerprinting, ASN/BGP, InternetDB ports & CVEs, TLS, and Wayback endpoints).",
+                  body: "450+ platform async username search (94 JSON API-backed), 7-probe keyless email intelligence (DNS, Gravatar, OpenPGP, breaches, stealers, GitHub), and full domain/attack-surface probing (multi-source subdomains, live HTTP tech fingerprinting, ASN/BGP, InternetDB ports & CVEs, TLS, and Wayback endpoints).",
                 },
                 {
                   title: "Investigation Graph & Cases",

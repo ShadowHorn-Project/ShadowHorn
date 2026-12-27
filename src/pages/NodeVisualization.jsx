@@ -190,14 +190,14 @@ function getNodePivotActions(node) {
   ) {
     actions.push({
       id: "deep_enrich_user",
-      label: "Deep Enrich (126+ Sites + Mined Email)",
+      label: "Deep Enrich (450+ Sites + Mined Email)",
       detail: "Username hunt + auto-pivot mined email",
       transform: "deep_enrich",
       value: cleanHandle,
     });
     actions.push({
       id: "username_hunt",
-      label: "Search 126+ Platforms",
+      label: "Search 450+ Platforms",
       detail: "Find linked public accounts",
       transform: "username_hunt",
       value: cleanHandle,
@@ -1639,7 +1639,7 @@ const NodeVisualization = () => {
                     <div className={`text-[11px] font-medium ${mutedCls}`}>Start a Live Investigation</div>
                     <div className="grid grid-cols-2 gap-2 text-left">
                       {[
-                        { label: "@torvalds", desc: "Username → 126+ sites & email", val: "torvalds" },
+                        { label: "@torvalds", desc: "Username → 450+ sites & email", val: "torvalds" },
                         { label: "scanme.nmap.org", desc: "Domain → IPs, ports, CVEs, TLS", val: "scanme.nmap.org" },
                         { label: "torvalds@linux-foundation.org", desc: "Email → DNS, PGP, breaches", val: "torvalds@linux-foundation.org" },
                         { label: "CVE-2021-44228", desc: "CVE → CISA KEV & FIRST EPSS", val: "CVE-2021-44228" },

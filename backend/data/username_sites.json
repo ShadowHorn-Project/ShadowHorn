@@ -1,128 +1,4922 @@
 [
-  {"name": "GitHub", "category": "Developer", "mode": "json_api", "url": "https://github.com/{u}", "probe_url": "https://api.github.com/users/{u}", "json_exists": "login", "fields": {"display_name": "name", "bio": "bio", "avatar_url": "avatar_url", "location": "location", "website": "blog", "followers": "followers", "repos": "public_repos", "joined_at": "created_at"}},
-  {"name": "GitLab", "category": "Developer", "mode": "json_api", "url": "https://gitlab.com/{u}", "probe_url": "https://gitlab.com/api/v4/users?username={u}", "json_list_first": true, "json_exists": "username", "fields": {"display_name": "name", "avatar_url": "avatar_url", "website": "web_url"}},
-  {"name": "Codeberg", "category": "Developer", "mode": "json_api", "url": "https://codeberg.org/{u}", "probe_url": "https://codeberg.org/api/v1/users/{u}", "json_exists": "login", "fields": {"display_name": "full_name", "bio": "description", "avatar_url": "avatar_url", "location": "location", "website": "website", "followers": "followers_count", "joined_at": "created"}},
-  {"name": "Bitbucket", "category": "Developer", "mode": "json_api", "url": "https://bitbucket.org/{u}/", "probe_url": "https://api.bitbucket.org/2.0/users/{u}", "json_exists": "display_name", "fields": {"display_name": "display_name", "location": "location", "website": "website", "joined_at": "created_on"}},
-  {"name": "Gitee", "category": "Developer", "mode": "json_api", "url": "https://gitee.com/{u}", "probe_url": "https://gitee.com/api/v5/users/{u}", "json_exists": "login", "fields": {"display_name": "name", "bio": "bio", "avatar_url": "avatar_url", "website": "blog", "followers": "followers", "repos": "public_repos", "joined_at": "created_at"}},
-  {"name": "Dev.to", "category": "Developer", "mode": "json_api", "url": "https://dev.to/{u}", "probe_url": "https://dev.to/api/users/by_username?url={u}", "json_exists": "username", "fields": {"display_name": "name", "bio": "summary", "avatar_url": "profile_image", "location": "location", "website": "website_url", "joined_at": "joined_at"}},
-  {"name": "HackerNews", "category": "Developer", "mode": "json_api", "url": "https://news.ycombinator.com/user?id={u}", "probe_url": "https://hacker-news.firebaseio.com/v0/user/{u}.json", "json_exists": "id", "fields": {"bio": "about", "karma": "karma", "joined_at": "created"}},
-  {"name": "Lobsters", "category": "Developer", "mode": "json_api", "url": "https://lobste.rs/u/{u}", "probe_url": "https://lobste.rs/u/{u}.json", "json_exists": "username", "fields": {"bio": "about", "avatar_url": "avatar_url", "karma": "karma", "joined_at": "created_at"}},
-  {"name": "HuggingFace", "category": "Developer", "mode": "json_api", "url": "https://huggingface.co/{u}", "probe_url": "https://huggingface.co/api/users/{u}/overview", "json_exists": "user", "fields": {"display_name": "fullname", "bio": "details", "avatar_url": "avatarUrl", "followers": "numFollowers"}},
-  {"name": "DockerHub", "category": "Packages", "mode": "json_api", "url": "https://hub.docker.com/u/{u}", "probe_url": "https://hub.docker.com/v2/users/{u}/", "json_exists": "username", "fields": {"display_name": "full_name", "location": "location", "joined_at": "date_joined"}},
-  {"name": "Crates.io", "category": "Packages", "mode": "json_api", "url": "https://crates.io/users/{u}", "probe_url": "https://crates.io/api/v1/users/{u}", "json_root": "user", "json_exists": "login", "fields": {"display_name": "name", "avatar_url": "avatar", "website": "url"}},
-  {"name": "RubyGems", "category": "Packages", "mode": "json_api", "url": "https://rubygems.org/profiles/{u}", "probe_url": "https://rubygems.org/api/v1/profiles/{u}.json", "json_exists": "handle", "fields": {"display_name": "handle"}},
-  {"name": "Codewars", "category": "Developer", "mode": "json_api", "url": "https://www.codewars.com/users/{u}", "probe_url": "https://www.codewars.com/api/v1/users/{u}", "json_exists": "username", "fields": {"display_name": "name", "bio": "clan", "karma": "honor"}},
-  {"name": "Codeforces", "category": "Developer", "mode": "json_api", "url": "https://codeforces.com/profile/{u}", "probe_url": "https://codeforces.com/api/user.info?handles={u}", "json_root": "result", "json_list_first": true, "json_exists": "handle", "fields": {"display_name": "handle", "location": "country", "avatar_url": "avatar", "karma": "rating"}},
-  {"name": "Launchpad", "category": "Developer", "mode": "json_api", "url": "https://launchpad.net/~{u}", "probe_url": "https://api.launchpad.net/1.0/~{u}", "json_exists": "name", "fields": {"display_name": "display_name", "bio": "description", "joined_at": "date_created"}},
-  {"name": "Reddit", "category": "Social", "mode": "json_api", "url": "https://www.reddit.com/user/{u}", "probe_url": "https://www.reddit.com/user/{u}/about.json", "json_root": "data", "json_exists": "name", "fields": {"display_name": "name", "avatar_url": "icon_img", "karma": "total_karma", "joined_at": "created_utc"}},
-  {"name": "Keybase", "category": "Security", "mode": "json_api", "url": "https://keybase.io/{u}", "probe_url": "https://keybase.io/_/api/1.0/user/lookup.json?usernames={u}", "json_root": "them", "json_list_first": true, "json_exists": "id", "fields": {"display_name": "profile.full_name", "bio": "profile.bio", "location": "profile.location", "avatar_url": "pictures.primary.url"}},
-  {"name": "TryHackMe", "category": "Security", "mode": "json_api", "url": "https://tryhackme.com/p/{u}", "probe_url": "https://tryhackme.com/api/user/exist/{u}", "json_bool_true": "success"},
-  {"name": "Bluesky", "category": "Social", "mode": "json_api", "url": "https://bsky.app/profile/{u}.bsky.social", "probe_url": "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor={u}.bsky.social", "json_exists": "handle", "fields": {"display_name": "displayName", "bio": "description", "avatar_url": "avatar", "followers": "followersCount", "joined_at": "createdAt"}},
-  {"name": "Mastodon.social", "category": "Social", "mode": "json_api", "url": "https://mastodon.social/@{u}", "probe_url": "https://mastodon.social/api/v1/accounts/lookup?acct={u}", "json_exists": "username", "fields": {"display_name": "display_name", "bio": "note", "avatar_url": "avatar", "followers": "followers_count", "joined_at": "created_at"}},
-  {"name": "Infosec.exchange", "category": "Security", "mode": "json_api", "url": "https://infosec.exchange/@{u}", "probe_url": "https://infosec.exchange/api/v1/accounts/lookup?acct={u}", "json_exists": "username", "fields": {"display_name": "display_name", "bio": "note", "avatar_url": "avatar", "followers": "followers_count", "joined_at": "created_at"}},
-  {"name": "Hachyderm.io", "category": "Developer", "mode": "json_api", "url": "https://hachyderm.io/@{u}", "probe_url": "https://hachyderm.io/api/v1/accounts/lookup?acct={u}", "json_exists": "username", "fields": {"display_name": "display_name", "bio": "note", "avatar_url": "avatar", "followers": "followers_count", "joined_at": "created_at"}},
-  {"name": "Chaos.social", "category": "Security", "mode": "json_api", "url": "https://chaos.social/@{u}", "probe_url": "https://chaos.social/api/v1/accounts/lookup?acct={u}", "json_exists": "username", "fields": {"display_name": "display_name", "bio": "note", "avatar_url": "avatar", "followers": "followers_count", "joined_at": "created_at"}},
-  {"name": "Gravatar", "category": "Social", "mode": "json_api", "url": "https://gravatar.com/{u}", "probe_url": "https://en.gravatar.com/{u}.json", "json_root": "entry", "json_list_first": true, "json_exists": "preferredUsername", "fields": {"display_name": "displayName", "bio": "aboutMe", "location": "currentLocation", "avatar_url": "thumbnailUrl"}},
-  {"name": "Chess.com", "category": "Gaming", "mode": "json_api", "url": "https://www.chess.com/member/{u}", "probe_url": "https://api.chess.com/pub/player/{u}", "json_exists": "username", "fields": {"display_name": "name", "location": "location", "avatar_url": "avatar", "followers": "followers", "joined_at": "joined"}},
-  {"name": "Lichess", "category": "Gaming", "mode": "json_api", "url": "https://lichess.org/@/{u}", "probe_url": "https://lichess.org/api/user/{u}", "json_exists": "username", "fields": {"display_name": "username", "bio": "profile.bio", "location": "profile.location", "joined_at": "createdAt"}},
-  {"name": "Speedrun.com", "category": "Gaming", "mode": "json_api", "url": "https://www.speedrun.com/users/{u}", "probe_url": "https://www.speedrun.com/api/v1/users/{u}", "json_root": "data", "json_exists": "id", "fields": {"display_name": "names.international", "joined_at": "signup"}},
-  {"name": "Scratch", "category": "Community", "mode": "json_api", "url": "https://scratch.mit.edu/users/{u}/", "probe_url": "https://api.scratch.mit.edu/users/{u}", "json_exists": "username", "fields": {"bio": "profile.bio", "location": "profile.country", "joined_at": "history.joined"}},
-  {"name": "Wikipedia", "category": "Community", "mode": "json_api", "url": "https://en.wikipedia.org/wiki/User:{u}", "probe_url": "https://en.wikipedia.org/w/api.php?action=query&list=users&ususers={u}&usprop=editcount|registration&format=json", "json_root": "query.users", "json_list_first": true, "json_exists": "userid", "fields": {"display_name": "name", "karma": "editcount", "joined_at": "registration"}},
-  {"name": "Modrinth", "category": "Gaming", "mode": "json_api", "url": "https://modrinth.com/user/{u}", "probe_url": "https://api.modrinth.com/v2/user/{u}", "json_exists": "username", "fields": {"display_name": "name", "bio": "bio", "avatar_url": "avatar_url", "joined_at": "created"}},
-  {"name": "HackerOne", "category": "Security", "mode": "html", "url": "https://hackerone.com/{u}", "not_found": ["page not found", "404", "does not exist"]},
-  {"name": "Bugcrowd", "category": "Security", "mode": "html", "url": "https://bugcrowd.com/{u}", "not_found": ["the page you were looking for doesn't exist", "404"]},
-  {"name": "Intigriti", "category": "Security", "mode": "html", "url": "https://app.intigriti.com/profile/{u}", "not_found": ["profile not found", "404"]},
-  {"name": "Root-Me", "category": "Security", "mode": "html", "url": "https://www.root-me.org/{u}", "not_found": ["404", "page not found", "aucun résultat"]},
-  {"name": "PentesterLab", "category": "Security", "mode": "html", "url": "https://pentesterlab.com/profile/{u}", "not_found": ["not found", "404"]},
-  {"name": "CTFtime", "category": "Security", "mode": "html", "url": "https://ctftime.org/user/{u}", "not_found": ["page not found", "404"]},
-  {"name": "OpenBugBounty", "category": "Security", "mode": "html", "url": "https://www.openbugbounty.org/researchers/{u}/", "not_found": ["not found", "404", "no researcher"]},
-  {"name": "Keyoxide", "category": "Security", "mode": "html", "url": "https://keyoxide.org/{u}", "not_found": ["not found", "404", "no profile"]},
-  {"name": "PyPI", "category": "Packages", "mode": "html", "url": "https://pypi.org/user/{u}/", "not_found": ["page not found", "404"]},
-  {"name": "npm", "category": "Packages", "mode": "html", "url": "https://www.npmjs.com/~{u}", "not_found": ["not found", "404"]},
-  {"name": "Packagist", "category": "Packages", "mode": "html", "url": "https://packagist.org/users/{u}/", "not_found": ["page not found", "404"]},
-  {"name": "NuGet", "category": "Packages", "mode": "html", "url": "https://www.nuget.org/profiles/{u}", "not_found": ["page not found", "404"]},
-  {"name": "CPAN", "category": "Packages", "mode": "html", "url": "https://metacpan.org/author/{u}", "not_found": ["not found", "404"]},
-  {"name": "SourceForge", "category": "Developer", "mode": "html", "url": "https://sourceforge.net/u/{u}/profile/", "not_found": ["404", "whoops, we can't find"]},
-  {"name": "SourceHut", "category": "Developer", "mode": "html", "url": "https://sr.ht/~{u}/", "not_found": ["404", "not found"]},
-  {"name": "Replit", "category": "Developer", "mode": "html", "url": "https://replit.com/@{u}", "not_found": ["404", "not found"]},
-  {"name": "CodePen", "category": "Developer", "mode": "html", "url": "https://codepen.io/{u}", "not_found": ["404", "not found"]},
-  {"name": "Kaggle", "category": "Developer", "mode": "html", "url": "https://www.kaggle.com/{u}", "not_found": ["we can't find that page", "404"]},
-  {"name": "LeetCode", "category": "Developer", "mode": "html", "url": "https://leetcode.com/u/{u}/", "not_found": ["page not found", "404", "user not found"]},
-  {"name": "HackerRank", "category": "Developer", "mode": "html", "url": "https://www.hackerrank.com/profile/{u}", "not_found": ["something went wrong", "404", "page not found"]},
-  {"name": "Exercism", "category": "Developer", "mode": "html", "url": "https://exercism.org/profiles/{u}", "not_found": ["404", "not found"]},
-  {"name": "AtCoder", "category": "Developer", "mode": "html", "url": "https://atcoder.jp/users/{u}", "not_found": ["404", "not found"]},
-  {"name": "Gist", "category": "Developer", "mode": "html", "url": "https://gist.github.com/{u}", "not_found": ["404", "not found"]},
-  {"name": "Glitch", "category": "Developer", "mode": "html", "url": "https://glitch.com/@{u}", "not_found": ["404", "not found"]},
-  {"name": "ObservableHQ", "category": "Developer", "mode": "html", "url": "https://observablehq.com/@{u}", "not_found": ["404", "not found"]},
-  {"name": "Postman", "category": "Developer", "mode": "html", "url": "https://www.postman.com/{u}", "not_found": ["404", "page not found"]},
-  {"name": "Hackster", "category": "Developer", "mode": "html", "url": "https://www.hackster.io/{u}", "not_found": ["404", "not found"]},
-  {"name": "Hackaday", "category": "Developer", "mode": "html", "url": "https://hackaday.io/{u}", "not_found": ["404", "not found"]},
-  {"name": "Arduino", "category": "Developer", "mode": "html", "url": "https://projecthub.arduino.cc/{u}", "not_found": ["404", "not found"]},
-  {"name": "Hashnode", "category": "Writing", "mode": "html", "url": "https://hashnode.com/@{u}", "not_found": ["404", "page not found"]},
-  {"name": "Medium", "category": "Writing", "mode": "html", "url": "https://medium.com/@{u}", "not_found": ["page not found", "404", "user deactivated"]},
-  {"name": "Substack", "category": "Writing", "mode": "html", "url": "https://substack.com/@{u}", "not_found": ["page not found", "404"]},
-  {"name": "Mirror.xyz", "category": "Crypto", "mode": "html", "url": "https://mirror.xyz/{u}", "not_found": ["404", "not found"]},
-  {"name": "WordPress", "category": "Writing", "mode": "html", "url": "https://{u}.wordpress.com", "not_found": ["doesn’t exist", "doesn't exist", "404"]},
-  {"name": "Blogger", "category": "Writing", "mode": "html", "url": "https://{u}.blogspot.com", "not_found": ["blog not found", "404"]},
-  {"name": "SpeakerDeck", "category": "Writing", "mode": "html", "url": "https://speakerdeck.com/{u}", "not_found": ["404", "not found"]},
-  {"name": "SlideShare", "category": "Writing", "mode": "html", "url": "https://www.slideshare.net/{u}", "not_found": ["404", "not found"]},
-  {"name": "Pastebin", "category": "Developer", "mode": "html", "url": "https://pastebin.com/u/{u}", "not_found": ["not found", "404", "unknown user"]},
-  {"name": "Telegram", "category": "Social", "mode": "html", "url": "https://t.me/{u}", "require_text": "tgme_page_title", "not_found": ["if you have telegram, you can contact @"]},
-  {"name": "YouTube", "category": "Social", "mode": "html", "url": "https://www.youtube.com/@{u}", "not_found": ["this page isn't available", "404"]},
-  {"name": "Twitch", "category": "Social", "mode": "html", "url": "https://www.twitch.tv/{u}", "not_found": ["sorry. unless you've got a time machine", "404"]},
-  {"name": "Vimeo", "category": "Social", "mode": "html", "url": "https://vimeo.com/{u}", "not_found": ["sorry, we couldn't find", "404"]},
-  {"name": "Pinterest", "category": "Social", "mode": "html", "url": "https://www.pinterest.com/{u}/", "not_found": ["user not found", "404"]},
-  {"name": "Tumblr", "category": "Social", "mode": "html", "url": "https://{u}.tumblr.com/", "not_found": ["there's nothing here", "404"]},
-  {"name": "Linktree", "category": "Social", "mode": "html", "url": "https://linktr.ee/{u}", "not_found": ["the page you’re looking for doesn’t exist", "404"]},
-  {"name": "About.me", "category": "Social", "mode": "html", "url": "https://about.me/{u}", "not_found": ["404", "not found"]},
-  {"name": "Bento.me", "category": "Social", "mode": "html", "url": "https://bento.me/{u}", "not_found": ["404", "not found"]},
-  {"name": "Bio.link", "category": "Social", "mode": "html", "url": "https://bio.link/{u}", "not_found": ["404", "not found"]},
-  {"name": "Carrd", "category": "Social", "mode": "html", "url": "https://{u}.carrd.co", "not_found": ["404", "not found"]},
-  {"name": "ProductHunt", "category": "Community", "mode": "html", "url": "https://www.producthunt.com/@{u}", "not_found": ["404", "we seem to have lost this page"]},
-  {"name": "Disqus", "category": "Community", "mode": "html", "url": "https://disqus.com/by/{u}/", "not_found": ["404", "not found"]},
-  {"name": "Goodreads", "category": "Community", "mode": "html", "url": "https://www.goodreads.com/{u}", "not_found": ["page not found", "404"]},
-  {"name": "Letterboxd", "category": "Community", "mode": "html", "url": "https://letterboxd.com/{u}/", "not_found": ["sorry, we can't find", "404"]},
-  {"name": "Last.fm", "category": "Community", "mode": "html", "url": "https://www.last.fm/user/{u}", "not_found": ["page not found", "404"]},
-  {"name": "SoundCloud", "category": "Community", "mode": "html", "url": "https://soundcloud.com/{u}", "not_found": ["we can't find that user", "404"]},
-  {"name": "Bandcamp", "category": "Community", "mode": "html", "url": "https://bandcamp.com/{u}", "not_found": ["sorry, that something isn't here", "404"]},
-  {"name": "Mixcloud", "category": "Community", "mode": "html", "url": "https://www.mixcloud.com/{u}/", "not_found": ["404", "not found"]},
-  {"name": "Flickr", "category": "Design", "mode": "html", "url": "https://www.flickr.com/people/{u}/", "not_found": ["404", "oops!"]},
-  {"name": "500px", "category": "Design", "mode": "html", "url": "https://500px.com/p/{u}", "not_found": ["404", "not found"]},
-  {"name": "DeviantArt", "category": "Design", "mode": "html", "url": "https://www.deviantart.com/{u}", "not_found": ["404", "page not found"]},
-  {"name": "Behance", "category": "Design", "mode": "html", "url": "https://www.behance.net/{u}", "not_found": ["oops! we can't find", "404"]},
-  {"name": "Dribbble", "category": "Design", "mode": "html", "url": "https://dribbble.com/{u}", "not_found": ["whoops, that page is gone", "404"]},
-  {"name": "ArtStation", "category": "Design", "mode": "html", "url": "https://www.artstation.com/{u}", "not_found": ["404", "not found"]},
-  {"name": "Unsplash", "category": "Design", "mode": "html", "url": "https://unsplash.com/@{u}", "not_found": ["page not found", "404"]},
-  {"name": "Pexels", "category": "Design", "mode": "html", "url": "https://www.pexels.com/@{u}", "not_found": ["404", "not found"]},
-  {"name": "Figma", "category": "Design", "mode": "html", "url": "https://www.figma.com/@{u}", "not_found": ["404", "not found"]},
-  {"name": "Patreon", "category": "Community", "mode": "html", "url": "https://www.patreon.com/{u}", "not_found": ["404", "not found"]},
-  {"name": "Ko-fi", "category": "Community", "mode": "html", "url": "https://ko-fi.com/{u}", "not_found": ["404", "page not found"]},
-  {"name": "BuyMeACoffee", "category": "Community", "mode": "html", "url": "https://buymeacoffee.com/{u}", "not_found": ["404", "page not found"]},
-  {"name": "Gumroad", "category": "Community", "mode": "html", "url": "https://{u}.gumroad.com", "not_found": ["404", "not found"]},
-  {"name": "Kickstarter", "category": "Community", "mode": "html", "url": "https://www.kickstarter.com/profile/{u}", "not_found": ["404", "we can't find"]},
-  {"name": "Instructables", "category": "Community", "mode": "html", "url": "https://www.instructables.com/member/{u}/", "not_found": ["404", "not found"]},
-  {"name": "Steam", "category": "Gaming", "mode": "html", "url": "https://steamcommunity.com/id/{u}", "not_found": ["the specified profile could not be found", "404"]},
-  {"name": "Itch.io", "category": "Gaming", "mode": "html", "url": "https://{u}.itch.io/", "not_found": ["404", "not found"]},
-  {"name": "MyAnimeList", "category": "Gaming", "mode": "html", "url": "https://myanimelist.net/profile/{u}", "not_found": ["404", "not found"]},
-  {"name": "Newgrounds", "category": "Gaming", "mode": "html", "url": "https://{u}.newgrounds.com", "not_found": ["404", "not found"]},
-  {"name": "BoardGameGeek", "category": "Gaming", "mode": "html", "url": "https://boardgamegeek.com/user/{u}", "not_found": ["user not found", "404"]},
-  {"name": "NameMC", "category": "Gaming", "mode": "html", "url": "https://namemc.com/profile/{u}", "not_found": ["404", "not found"]},
-  {"name": "NexusMods", "category": "Gaming", "mode": "html", "url": "https://www.nexusmods.com/users/{u}", "not_found": ["404", "not found"]},
-  {"name": "CurseForge", "category": "Gaming", "mode": "html", "url": "https://www.curseforge.com/members/{u}", "not_found": ["404", "not found"]},
-  {"name": "Roblox", "category": "Gaming", "mode": "html", "url": "https://www.roblox.com/user.aspx?username={u}", "not_found": ["404", "page cannot be found"]},
-  {"name": "OpenSea", "category": "Crypto", "mode": "html", "url": "https://opensea.io/{u}", "not_found": ["404", "page is lost"]},
-  {"name": "Warpcast", "category": "Crypto", "mode": "html", "url": "https://warpcast.com/{u}", "not_found": ["404", "not found"]},
-  {"name": "ENS", "category": "Crypto", "mode": "json_api", "url": "https://app.ens.domains/{u}.eth", "probe_url": "https://api.ensdata.net/{u}.eth", "json_exists": "address", "fields": {"display_name": "ens", "avatar_url": "avatar", "bio": "address"}},
-  {"name": "GitBook", "category": "Developer", "mode": "html", "url": "https://{u}.gitbook.io", "not_found": ["404", "not found"]},
-  {"name": "ReadTheDocs", "category": "Developer", "mode": "html", "url": "https://readthedocs.org/profiles/{u}/", "not_found": ["404", "not found"]},
-  {"name": "Vercel", "category": "Developer", "mode": "html", "url": "https://{u}.vercel.app", "not_found": ["deployment_not_found", "404"]},
-  {"name": "Netlify", "category": "Developer", "mode": "html", "url": "https://{u}.netlify.app", "not_found": ["page not found", "404"]},
-  {"name": "GitHub Pages", "category": "Developer", "mode": "html", "url": "https://{u}.github.io", "not_found": ["there isn't a github pages site here", "404"]},
-  {"name": "GitLab Pages", "category": "Developer", "mode": "html", "url": "https://{u}.gitlab.io", "not_found": ["404", "not found"]},
-  {"name": "Codeberg Pages", "category": "Developer", "mode": "html", "url": "https://{u}.codeberg.page", "not_found": ["404", "not found"]},
-  {"name": "ORCID", "category": "Community", "mode": "html", "url": "https://orcid.org/{u}", "not_found": ["404", "not found"]},
-  {"name": "Gravatar Profile", "category": "Social", "mode": "html", "url": "https://gravatar.com/{u}", "not_found": ["404", "not found"]},
-  {"name": "Keybase Proof", "category": "Security", "mode": "html", "url": "https://keybase.io/{u}/pgp_keys.asc", "require_text": "BEGIN PGP PUBLIC KEY BLOCK", "not_found": ["not found", "404"]},
-  {"name": "Debian Salsa", "category": "Developer", "mode": "json_api", "url": "https://salsa.debian.org/{u}", "probe_url": "https://salsa.debian.org/api/v4/users?username={u}", "json_list_first": true, "json_exists": "username", "fields": {"display_name": "name", "avatar_url": "avatar_url"}},
-  {"name": "GNOME GitLab", "category": "Developer", "mode": "json_api", "url": "https://gitlab.gnome.org/{u}", "probe_url": "https://gitlab.gnome.org/api/v4/users?username={u}", "json_list_first": true, "json_exists": "username", "fields": {"display_name": "name", "avatar_url": "avatar_url"}}
+  {
+    "name": "GitHub",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://github.com/{u}",
+    "probe_url": "https://api.github.com/users/{u}",
+    "json_exists": "login",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio",
+      "avatar_url": "avatar_url",
+      "location": "location",
+      "website": "blog",
+      "followers": "followers",
+      "repos": "public_repos",
+      "joined_at": "created_at"
+    }
+  },
+  {
+    "name": "GitLab",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://gitlab.com/{u}",
+    "probe_url": "https://gitlab.com/api/v4/users?username={u}",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar_url",
+      "website": "web_url"
+    }
+  },
+  {
+    "name": "Codeberg",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://codeberg.org/{u}",
+    "probe_url": "https://codeberg.org/api/v1/users/{u}",
+    "json_exists": "login",
+    "fields": {
+      "display_name": "full_name",
+      "bio": "description",
+      "avatar_url": "avatar_url",
+      "location": "location",
+      "website": "website",
+      "followers": "followers_count",
+      "joined_at": "created"
+    }
+  },
+  {
+    "name": "Bitbucket",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://bitbucket.org/{u}/",
+    "probe_url": "https://api.bitbucket.org/2.0/users/{u}",
+    "json_exists": "display_name",
+    "fields": {
+      "display_name": "display_name",
+      "location": "location",
+      "website": "website",
+      "joined_at": "created_on"
+    }
+  },
+  {
+    "name": "Gitee",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://gitee.com/{u}",
+    "probe_url": "https://gitee.com/api/v5/users/{u}",
+    "json_exists": "login",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio",
+      "avatar_url": "avatar_url",
+      "website": "blog",
+      "followers": "followers",
+      "repos": "public_repos",
+      "joined_at": "created_at"
+    }
+  },
+  {
+    "name": "Dev.to",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://dev.to/{u}",
+    "probe_url": "https://dev.to/api/users/by_username?url={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "summary",
+      "avatar_url": "profile_image",
+      "location": "location",
+      "website": "website_url",
+      "joined_at": "joined_at"
+    }
+  },
+  {
+    "name": "HackerNews",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://news.ycombinator.com/user?id={u}",
+    "probe_url": "https://hacker-news.firebaseio.com/v0/user/{u}.json",
+    "json_exists": "id",
+    "fields": {
+      "bio": "about",
+      "karma": "karma",
+      "joined_at": "created"
+    }
+  },
+  {
+    "name": "Lobsters",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://lobste.rs/u/{u}",
+    "probe_url": "https://lobste.rs/u/{u}.json",
+    "json_exists": "username",
+    "fields": {
+      "bio": "about",
+      "avatar_url": "avatar_url",
+      "karma": "karma",
+      "joined_at": "created_at"
+    }
+  },
+  {
+    "name": "HuggingFace",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://huggingface.co/{u}",
+    "probe_url": "https://huggingface.co/api/users/{u}/overview",
+    "json_exists": "user",
+    "fields": {
+      "display_name": "fullname",
+      "bio": "details",
+      "avatar_url": "avatarUrl",
+      "followers": "numFollowers"
+    }
+  },
+  {
+    "name": "DockerHub",
+    "category": "Packages",
+    "mode": "json_api",
+    "url": "https://hub.docker.com/u/{u}",
+    "probe_url": "https://hub.docker.com/v2/users/{u}/",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "full_name",
+      "location": "location",
+      "joined_at": "date_joined"
+    }
+  },
+  {
+    "name": "Crates.io",
+    "category": "Packages",
+    "mode": "json_api",
+    "url": "https://crates.io/users/{u}",
+    "probe_url": "https://crates.io/api/v1/users/{u}",
+    "json_root": "user",
+    "json_exists": "login",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar",
+      "website": "url"
+    }
+  },
+  {
+    "name": "RubyGems",
+    "category": "Packages",
+    "mode": "json_api",
+    "url": "https://rubygems.org/profiles/{u}",
+    "probe_url": "https://rubygems.org/api/v1/profiles/{u}.json",
+    "json_exists": "handle",
+    "fields": {
+      "display_name": "handle"
+    }
+  },
+  {
+    "name": "Codewars",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://www.codewars.com/users/{u}",
+    "probe_url": "https://www.codewars.com/api/v1/users/{u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "clan",
+      "karma": "honor"
+    }
+  },
+  {
+    "name": "Codeforces",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://codeforces.com/profile/{u}",
+    "probe_url": "https://codeforces.com/api/user.info?handles={u}",
+    "json_root": "result",
+    "json_list_first": true,
+    "json_exists": "handle",
+    "fields": {
+      "display_name": "handle",
+      "location": "country",
+      "avatar_url": "avatar",
+      "karma": "rating"
+    }
+  },
+  {
+    "name": "Launchpad",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://launchpad.net/~{u}",
+    "probe_url": "https://api.launchpad.net/1.0/~{u}",
+    "json_exists": "name",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "description",
+      "joined_at": "date_created"
+    }
+  },
+  {
+    "name": "Reddit",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://www.reddit.com/user/{u}",
+    "probe_url": "https://www.reddit.com/user/{u}/about.json",
+    "json_root": "data",
+    "json_exists": "name",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "icon_img",
+      "karma": "total_karma",
+      "joined_at": "created_utc"
+    }
+  },
+  {
+    "name": "Keybase",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://keybase.io/{u}",
+    "probe_url": "https://keybase.io/_/api/1.0/user/lookup.json?usernames={u}",
+    "json_root": "them",
+    "json_list_first": true,
+    "json_exists": "id",
+    "fields": {
+      "display_name": "profile.full_name",
+      "bio": "profile.bio",
+      "location": "profile.location",
+      "avatar_url": "pictures.primary.url"
+    }
+  },
+  {
+    "name": "TryHackMe",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://tryhackme.com/p/{u}",
+    "probe_url": "https://tryhackme.com/api/user/exist/{u}",
+    "json_bool_true": "success"
+  },
+  {
+    "name": "Bluesky",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://bsky.app/profile/{u}.bsky.social",
+    "probe_url": "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor={u}.bsky.social",
+    "json_exists": "handle",
+    "fields": {
+      "display_name": "displayName",
+      "bio": "description",
+      "avatar_url": "avatar",
+      "followers": "followersCount",
+      "joined_at": "createdAt"
+    }
+  },
+  {
+    "name": "Mastodon.social",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://mastodon.social/@{u}",
+    "probe_url": "https://mastodon.social/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count",
+      "joined_at": "created_at"
+    }
+  },
+  {
+    "name": "Infosec.exchange",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://infosec.exchange/@{u}",
+    "probe_url": "https://infosec.exchange/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count",
+      "joined_at": "created_at"
+    }
+  },
+  {
+    "name": "Hachyderm.io",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://hachyderm.io/@{u}",
+    "probe_url": "https://hachyderm.io/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count",
+      "joined_at": "created_at"
+    }
+  },
+  {
+    "name": "Chaos.social",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://chaos.social/@{u}",
+    "probe_url": "https://chaos.social/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count",
+      "joined_at": "created_at"
+    }
+  },
+  {
+    "name": "Gravatar",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://gravatar.com/{u}",
+    "probe_url": "https://en.gravatar.com/{u}.json",
+    "json_root": "entry",
+    "json_list_first": true,
+    "json_exists": "preferredUsername",
+    "fields": {
+      "display_name": "displayName",
+      "bio": "aboutMe",
+      "location": "currentLocation",
+      "avatar_url": "thumbnailUrl"
+    }
+  },
+  {
+    "name": "Chess.com",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://www.chess.com/member/{u}",
+    "probe_url": "https://api.chess.com/pub/player/{u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "location": "location",
+      "avatar_url": "avatar",
+      "followers": "followers",
+      "joined_at": "joined"
+    }
+  },
+  {
+    "name": "Lichess",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://lichess.org/@/{u}",
+    "probe_url": "https://lichess.org/api/user/{u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "username",
+      "bio": "profile.bio",
+      "location": "profile.location",
+      "joined_at": "createdAt"
+    }
+  },
+  {
+    "name": "Speedrun.com",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://www.speedrun.com/users/{u}",
+    "probe_url": "https://www.speedrun.com/api/v1/users/{u}",
+    "json_root": "data",
+    "json_exists": "id",
+    "fields": {
+      "display_name": "names.international",
+      "joined_at": "signup"
+    }
+  },
+  {
+    "name": "Scratch",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://scratch.mit.edu/users/{u}/",
+    "probe_url": "https://api.scratch.mit.edu/users/{u}",
+    "json_exists": "username",
+    "fields": {
+      "bio": "profile.bio",
+      "location": "profile.country",
+      "joined_at": "history.joined"
+    }
+  },
+  {
+    "name": "Wikipedia",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://en.wikipedia.org/wiki/User:{u}",
+    "probe_url": "https://en.wikipedia.org/w/api.php?action=query&list=users&ususers={u}&usprop=editcount|registration&format=json",
+    "json_root": "query.users",
+    "json_list_first": true,
+    "json_exists": "userid",
+    "fields": {
+      "display_name": "name",
+      "karma": "editcount",
+      "joined_at": "registration"
+    }
+  },
+  {
+    "name": "Modrinth",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://modrinth.com/user/{u}",
+    "probe_url": "https://api.modrinth.com/v2/user/{u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio",
+      "avatar_url": "avatar_url",
+      "joined_at": "created"
+    }
+  },
+  {
+    "name": "HackerOne",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://hackerone.com/{u}",
+    "not_found": [
+      "page not found",
+      "404",
+      "does not exist"
+    ]
+  },
+  {
+    "name": "Bugcrowd",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://bugcrowd.com/{u}",
+    "not_found": [
+      "the page you were looking for doesn't exist",
+      "404"
+    ]
+  },
+  {
+    "name": "Intigriti",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://app.intigriti.com/profile/{u}",
+    "not_found": [
+      "profile not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Root-Me",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://www.root-me.org/{u}",
+    "not_found": [
+      "404",
+      "page not found",
+      "aucun résultat"
+    ]
+  },
+  {
+    "name": "PentesterLab",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://pentesterlab.com/profile/{u}",
+    "not_found": [
+      "not found",
+      "404"
+    ]
+  },
+  {
+    "name": "CTFtime",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://ctftime.org/user/{u}",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "OpenBugBounty",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://www.openbugbounty.org/researchers/{u}/",
+    "not_found": [
+      "not found",
+      "404",
+      "no researcher"
+    ]
+  },
+  {
+    "name": "Keyoxide",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://keyoxide.org/{u}",
+    "not_found": [
+      "not found",
+      "404",
+      "no profile"
+    ]
+  },
+  {
+    "name": "PyPI",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://pypi.org/user/{u}/",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "npm",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://www.npmjs.com/~{u}",
+    "not_found": [
+      "not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Packagist",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://packagist.org/users/{u}/",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "NuGet",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://www.nuget.org/profiles/{u}",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "CPAN",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://metacpan.org/author/{u}",
+    "not_found": [
+      "not found",
+      "404"
+    ]
+  },
+  {
+    "name": "SourceForge",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://sourceforge.net/u/{u}/profile/",
+    "not_found": [
+      "404",
+      "whoops, we can't find"
+    ]
+  },
+  {
+    "name": "SourceHut",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://sr.ht/~{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Replit",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://replit.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CodePen",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://codepen.io/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Kaggle",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.kaggle.com/{u}",
+    "not_found": [
+      "we can't find that page",
+      "404"
+    ]
+  },
+  {
+    "name": "LeetCode",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://leetcode.com/u/{u}/",
+    "not_found": [
+      "page not found",
+      "404",
+      "user not found"
+    ]
+  },
+  {
+    "name": "HackerRank",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.hackerrank.com/profile/{u}",
+    "not_found": [
+      "something went wrong",
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Exercism",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://exercism.org/profiles/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "AtCoder",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://atcoder.jp/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Gist",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://gist.github.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Glitch",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://glitch.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ObservableHQ",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://observablehq.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Postman",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.postman.com/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Hackster",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.hackster.io/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Hackaday",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://hackaday.io/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Arduino",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://projecthub.arduino.cc/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Hashnode",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://hashnode.com/@{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Medium",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://medium.com/@{u}",
+    "not_found": [
+      "page not found",
+      "404",
+      "user deactivated"
+    ]
+  },
+  {
+    "name": "Substack",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://substack.com/@{u}",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Mirror.xyz",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://mirror.xyz/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "WordPress",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://{u}.wordpress.com",
+    "not_found": [
+      "doesn’t exist",
+      "doesn't exist",
+      "404"
+    ]
+  },
+  {
+    "name": "Blogger",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://{u}.blogspot.com",
+    "not_found": [
+      "blog not found",
+      "404"
+    ]
+  },
+  {
+    "name": "SpeakerDeck",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://speakerdeck.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SlideShare",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://www.slideshare.net/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Pastebin",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://pastebin.com/u/{u}",
+    "not_found": [
+      "not found",
+      "404",
+      "unknown user"
+    ]
+  },
+  {
+    "name": "Telegram",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://t.me/{u}",
+    "require_text": "tgme_page_title",
+    "not_found": [
+      "if you have telegram, you can contact @"
+    ]
+  },
+  {
+    "name": "YouTube",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.youtube.com/@{u}",
+    "not_found": [
+      "this page isn't available",
+      "404"
+    ]
+  },
+  {
+    "name": "Twitch",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.twitch.tv/{u}",
+    "not_found": [
+      "sorry. unless you've got a time machine",
+      "404"
+    ]
+  },
+  {
+    "name": "Vimeo",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://vimeo.com/{u}",
+    "not_found": [
+      "sorry, we couldn't find",
+      "404"
+    ]
+  },
+  {
+    "name": "Pinterest",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.pinterest.com/{u}/",
+    "not_found": [
+      "user not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Tumblr",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://{u}.tumblr.com/",
+    "not_found": [
+      "there's nothing here",
+      "404"
+    ]
+  },
+  {
+    "name": "Linktree",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://linktr.ee/{u}",
+    "not_found": [
+      "the page you’re looking for doesn’t exist",
+      "404"
+    ]
+  },
+  {
+    "name": "About.me",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://about.me/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Bento.me",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://bento.me/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Bio.link",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://bio.link/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Carrd",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://{u}.carrd.co",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ProductHunt",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.producthunt.com/@{u}",
+    "not_found": [
+      "404",
+      "we seem to have lost this page"
+    ]
+  },
+  {
+    "name": "Disqus",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://disqus.com/by/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Goodreads",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.goodreads.com/{u}",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Letterboxd",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://letterboxd.com/{u}/",
+    "not_found": [
+      "sorry, we can't find",
+      "404"
+    ]
+  },
+  {
+    "name": "Last.fm",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.last.fm/user/{u}",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "SoundCloud",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://soundcloud.com/{u}",
+    "not_found": [
+      "we can't find that user",
+      "404"
+    ]
+  },
+  {
+    "name": "Bandcamp",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://bandcamp.com/{u}",
+    "not_found": [
+      "sorry, that something isn't here",
+      "404"
+    ]
+  },
+  {
+    "name": "Mixcloud",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.mixcloud.com/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Flickr",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.flickr.com/people/{u}/",
+    "not_found": [
+      "404",
+      "oops!"
+    ]
+  },
+  {
+    "name": "500px",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://500px.com/p/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "DeviantArt",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.deviantart.com/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Behance",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.behance.net/{u}",
+    "not_found": [
+      "oops! we can't find",
+      "404"
+    ]
+  },
+  {
+    "name": "Dribbble",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://dribbble.com/{u}",
+    "not_found": [
+      "whoops, that page is gone",
+      "404"
+    ]
+  },
+  {
+    "name": "ArtStation",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.artstation.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Unsplash",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://unsplash.com/@{u}",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Pexels",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.pexels.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Figma",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.figma.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Patreon",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.patreon.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Ko-fi",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://ko-fi.com/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "BuyMeACoffee",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://buymeacoffee.com/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Gumroad",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://{u}.gumroad.com",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Kickstarter",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.kickstarter.com/profile/{u}",
+    "not_found": [
+      "404",
+      "we can't find"
+    ]
+  },
+  {
+    "name": "Instructables",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.instructables.com/member/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Steam",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://steamcommunity.com/id/{u}",
+    "not_found": [
+      "the specified profile could not be found",
+      "404"
+    ]
+  },
+  {
+    "name": "Itch.io",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://{u}.itch.io/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "MyAnimeList",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://myanimelist.net/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Newgrounds",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://{u}.newgrounds.com",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "BoardGameGeek",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://boardgamegeek.com/user/{u}",
+    "not_found": [
+      "user not found",
+      "404"
+    ]
+  },
+  {
+    "name": "NameMC",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://namemc.com/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "NexusMods",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.nexusmods.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CurseForge",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.curseforge.com/members/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Roblox",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.roblox.com/user.aspx?username={u}",
+    "not_found": [
+      "404",
+      "page cannot be found"
+    ]
+  },
+  {
+    "name": "OpenSea",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://opensea.io/{u}",
+    "not_found": [
+      "404",
+      "page is lost"
+    ]
+  },
+  {
+    "name": "Warpcast",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://warpcast.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ENS",
+    "category": "Crypto",
+    "mode": "json_api",
+    "url": "https://app.ens.domains/{u}.eth",
+    "probe_url": "https://api.ensdata.net/{u}.eth",
+    "json_exists": "address",
+    "fields": {
+      "display_name": "ens",
+      "avatar_url": "avatar",
+      "bio": "address"
+    }
+  },
+  {
+    "name": "GitBook",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://{u}.gitbook.io",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ReadTheDocs",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://readthedocs.org/profiles/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Vercel",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://{u}.vercel.app",
+    "not_found": [
+      "deployment_not_found",
+      "404"
+    ]
+  },
+  {
+    "name": "Netlify",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://{u}.netlify.app",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "GitHub Pages",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://{u}.github.io",
+    "not_found": [
+      "there isn't a github pages site here",
+      "404"
+    ]
+  },
+  {
+    "name": "GitLab Pages",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://{u}.gitlab.io",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Codeberg Pages",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://{u}.codeberg.page",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ORCID",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://orcid.org/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Keybase Proof",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://keybase.io/{u}/pgp_keys.asc",
+    "require_text": "BEGIN PGP PUBLIC KEY BLOCK",
+    "not_found": [
+      "not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Debian Salsa",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://salsa.debian.org/{u}",
+    "probe_url": "https://salsa.debian.org/api/v4/users?username={u}",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "GNOME GitLab",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://gitlab.gnome.org/{u}",
+    "probe_url": "https://gitlab.gnome.org/api/v4/users?username={u}",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "Framagit",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://framagit.org/{u}",
+    "probe_url": "https://framagit.org/api/v4/users?username={u}",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "Freedesktop GitLab",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://gitlab.freedesktop.org/{u}",
+    "probe_url": "https://gitlab.freedesktop.org/api/v4/users?username={u}",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "KDE GitLab",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://invent.kde.org/{u}",
+    "probe_url": "https://invent.kde.org/api/v4/users?username={u}",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "Arch Linux GitLab",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://gitlab.archlinux.org/{u}",
+    "probe_url": "https://gitlab.archlinux.org/api/v4/users?username={u}",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "NotABug",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://notabug.org/{u}",
+    "probe_url": "https://notabug.org/api/v1/users/{u}",
+    "json_exists": "login",
+    "fields": {
+      "display_name": "full_name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "Gitea.com",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://gitea.com/{u}",
+    "probe_url": "https://gitea.com/api/v1/users/{u}",
+    "json_exists": "login",
+    "fields": {
+      "display_name": "full_name",
+      "bio": "description",
+      "location": "location",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "Disroot Git",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://git.disroot.org/{u}",
+    "probe_url": "https://git.disroot.org/api/v1/users/{u}",
+    "json_exists": "login",
+    "fields": {
+      "display_name": "full_name",
+      "avatar_url": "avatar_url"
+    }
+  },
+  {
+    "name": "Qiita",
+    "category": "Regional",
+    "mode": "json_api",
+    "url": "https://qiita.com/{u}",
+    "probe_url": "https://qiita.com/api/v2/users/{u}",
+    "json_exists": "id",
+    "fields": {
+      "display_name": "name",
+      "bio": "description",
+      "location": "location",
+      "website": "website_url",
+      "followers": "followers_count"
+    }
+  },
+  {
+    "name": "Zenn.dev",
+    "category": "Regional",
+    "mode": "json_api",
+    "url": "https://zenn.dev/{u}",
+    "probe_url": "https://zenn.dev/api/users/{u}",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio",
+      "avatar_url": "avatar_small_url"
+    }
+  },
+  {
+    "name": "Hex.pm",
+    "category": "Packages",
+    "mode": "json_api",
+    "url": "https://hex.pm/users/{u}",
+    "probe_url": "https://hex.pm/api/users/{u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "full_name",
+      "joined_at": "inserted_at"
+    }
+  },
+  {
+    "name": "Fosstodon",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://fosstodon.org/@{u}",
+    "probe_url": "https://fosstodon.org/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count"
+    }
+  },
+  {
+    "name": "Mstdn.social",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://mstdn.social/@{u}",
+    "probe_url": "https://mstdn.social/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count"
+    }
+  },
+  {
+    "name": "Mas.to",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://mas.to/@{u}",
+    "probe_url": "https://mas.to/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count"
+    }
+  },
+  {
+    "name": "Techhub.social",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://techhub.social/@{u}",
+    "probe_url": "https://techhub.social/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar",
+      "followers": "followers_count"
+    }
+  },
+  {
+    "name": "Universeodon",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://universeodon.com/@{u}",
+    "probe_url": "https://universeodon.com/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar"
+    }
+  },
+  {
+    "name": "C.im",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://c.im/@{u}",
+    "probe_url": "https://c.im/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar"
+    }
+  },
+  {
+    "name": "Tech.lgbt",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://tech.lgbt/@{u}",
+    "probe_url": "https://tech.lgbt/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar"
+    }
+  },
+  {
+    "name": "Mastodon.online",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://mastodon.online/@{u}",
+    "probe_url": "https://mastodon.online/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar"
+    }
+  },
+  {
+    "name": "Mastodon.world",
+    "category": "Social",
+    "mode": "json_api",
+    "url": "https://mastodon.world/@{u}",
+    "probe_url": "https://mastodon.world/api/v1/accounts/lookup?acct={u}",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "note",
+      "avatar_url": "avatar"
+    }
+  },
+  {
+    "name": "Lemmy.world",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://lemmy.world/u/{u}",
+    "probe_url": "https://lemmy.world/api/v3/user?username={u}",
+    "json_root": "person_view.person",
+    "json_exists": "name",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "bio",
+      "avatar_url": "avatar"
+    }
+  },
+  {
+    "name": "Lemmy.ml",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://lemmy.ml/u/{u}",
+    "probe_url": "https://lemmy.ml/api/v3/user?username={u}",
+    "json_root": "person_view.person",
+    "json_exists": "name",
+    "fields": {
+      "display_name": "display_name",
+      "bio": "bio",
+      "avatar_url": "avatar"
+    }
+  },
+  {
+    "name": "TETR.IO",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://ch.tetr.io/u/{u}",
+    "probe_url": "https://ch.tetr.io/api/users/{u}",
+    "json_root": "data.user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "username",
+      "location": "country",
+      "bio": "bio"
+    }
+  },
+  {
+    "name": "Monkeytype",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://monkeytype.com/profile/{u}",
+    "probe_url": "https://api.monkeytype.com/users/{u}/profile",
+    "json_root": "data",
+    "json_exists": "name",
+    "fields": {
+      "display_name": "name",
+      "bio": "details.bio",
+      "joined_at": "addedAt"
+    }
+  },
+  {
+    "name": "Duolingo",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://www.duolingo.com/profile/{u}",
+    "probe_url": "https://www.duolingo.com/2017-06-30/users?username={u}",
+    "json_root": "users",
+    "json_list_first": true,
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio",
+      "karma": "totalXp"
+    }
+  },
+  {
+    "name": "OpenStreetMap",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.openstreetmap.org/user/{u}",
+    "not_found": [
+      "does not exist",
+      "404"
+    ]
+  },
+  {
+    "name": "Wikimedia Commons",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://commons.wikimedia.org/wiki/User:{u}",
+    "probe_url": "https://commons.wikimedia.org/w/api.php?action=query&list=users&ususers={u}&usprop=editcount|registration&format=json",
+    "json_root": "query.users",
+    "json_list_first": true,
+    "json_exists": "userid",
+    "fields": {
+      "display_name": "name",
+      "karma": "editcount",
+      "joined_at": "registration"
+    }
+  },
+  {
+    "name": "Wiktionary",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://en.wiktionary.org/wiki/User:{u}",
+    "probe_url": "https://en.wiktionary.org/w/api.php?action=query&list=users&ususers={u}&usprop=editcount&format=json",
+    "json_root": "query.users",
+    "json_list_first": true,
+    "json_exists": "userid",
+    "fields": {
+      "display_name": "name",
+      "karma": "editcount"
+    }
+  },
+  {
+    "name": "Wikidata",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://www.wikidata.org/wiki/User:{u}",
+    "probe_url": "https://www.wikidata.org/w/api.php?action=query&list=users&ususers={u}&usprop=editcount&format=json",
+    "json_root": "query.users",
+    "json_list_first": true,
+    "json_exists": "userid",
+    "fields": {
+      "display_name": "name",
+      "karma": "editcount"
+    }
+  },
+  {
+    "name": "WordPress.org",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://profiles.wordpress.org/{u}/",
+    "not_found": [
+      "404",
+      "page not found",
+      "not found"
+    ]
+  },
+  {
+    "name": "Drupal.org",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.drupal.org/u/{u}",
+    "not_found": [
+      "page not found",
+      "404"
+    ]
+  },
+  {
+    "name": "Mozilla Discourse",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discourse.mozilla.org/u/{u}",
+    "probe_url": "https://discourse.mozilla.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw",
+      "location": "location",
+      "website": "website"
+    }
+  },
+  {
+    "name": "Python Discourse",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discuss.python.org/u/{u}",
+    "probe_url": "https://discuss.python.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw",
+      "location": "location",
+      "website": "website"
+    }
+  },
+  {
+    "name": "Rust Users Forum",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://users.rust-lang.org/u/{u}",
+    "probe_url": "https://users.rust-lang.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw",
+      "location": "location"
+    }
+  },
+  {
+    "name": "Kubernetes Discuss",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discuss.kubernetes.io/u/{u}",
+    "probe_url": "https://discuss.kubernetes.io/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw",
+      "location": "location"
+    }
+  },
+  {
+    "name": "Ubuntu Discourse",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discourse.ubuntu.com/u/{u}",
+    "probe_url": "https://discourse.ubuntu.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw",
+      "location": "location"
+    }
+  },
+  {
+    "name": "Fedora Discussion",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discussion.fedoraproject.org/u/{u}",
+    "probe_url": "https://discussion.fedoraproject.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw",
+      "location": "location"
+    }
+  },
+  {
+    "name": "NixOS Discourse",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discourse.nixos.org/u/{u}",
+    "probe_url": "https://discourse.nixos.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw",
+      "location": "location"
+    }
+  },
+  {
+    "name": "LLVM Discourse",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discourse.llvm.org/u/{u}",
+    "probe_url": "https://discourse.llvm.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Julia Discourse",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discourse.julialang.org/u/{u}",
+    "probe_url": "https://discourse.julialang.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Swift Forums",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://forums.swift.org/u/{u}",
+    "probe_url": "https://forums.swift.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Docker Forums",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://forums.docker.com/u/{u}",
+    "probe_url": "https://forums.docker.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "HashiCorp Discuss",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discuss.hashicorp.com/u/{u}",
+    "probe_url": "https://discuss.hashicorp.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Elastic Discuss",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discuss.elastic.co/u/{u}",
+    "probe_url": "https://discuss.elastic.co/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Grafana Community",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://community.grafana.com/u/{u}",
+    "probe_url": "https://community.grafana.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Cloudflare Community",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://community.cloudflare.com/u/{u}",
+    "probe_url": "https://community.cloudflare.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "OpenAI Community",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://community.openai.com/u/{u}",
+    "probe_url": "https://community.openai.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "HuggingFace Discuss",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discuss.huggingface.co/u/{u}",
+    "probe_url": "https://discuss.huggingface.co/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "PyTorch Discuss",
+    "category": "Developer",
+    "mode": "json_api",
+    "url": "https://discuss.pytorch.org/u/{u}",
+    "probe_url": "https://discuss.pytorch.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "HomeAssistant Forum",
+    "category": "Community",
+    "mode": "json_api",
+    "url": "https://community.home-assistant.io/u/{u}",
+    "probe_url": "https://community.home-assistant.io/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Bitwarden Community",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://community.bitwarden.com/u/{u}",
+    "probe_url": "https://community.bitwarden.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Let's Encrypt Community",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://community.letsencrypt.org/u/{u}",
+    "probe_url": "https://community.letsencrypt.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Tor Forum",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://forum.torproject.org/u/{u}",
+    "probe_url": "https://forum.torproject.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Qubes OS Forum",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://forum.qubes-os.org/u/{u}",
+    "probe_url": "https://forum.qubes-os.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "GrapheneOS Discuss",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://discuss.grapheneos.org/u/{u}",
+    "probe_url": "https://discuss.grapheneos.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Privacy Guides Forum",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://discuss.privacyguides.net/u/{u}",
+    "probe_url": "https://discuss.privacyguides.net/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Kali Linux Forums",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://forums.kali.org/u/{u}",
+    "probe_url": "https://forums.kali.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "HackTheBox Forum",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://forum.hackthebox.com/u/{u}",
+    "probe_url": "https://forum.hackthebox.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Suricata Forum",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://forum.suricata.io/u/{u}",
+    "probe_url": "https://forum.suricata.io/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Zeek Discourse",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://community.zeek.org/u/{u}",
+    "probe_url": "https://community.zeek.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "OISF / Wazuh",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://discuss.opencti.io/u/{u}",
+    "probe_url": "https://discuss.opencti.io/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name"
+    }
+  },
+  {
+    "name": "Blender DevTalk",
+    "category": "Design",
+    "mode": "json_api",
+    "url": "https://devtalk.blender.org/u/{u}",
+    "probe_url": "https://devtalk.blender.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Godot Forum",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://forum.godotengine.org/u/{u}",
+    "probe_url": "https://forum.godotengine.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "Roblox DevForum",
+    "category": "Gaming",
+    "mode": "json_api",
+    "url": "https://devforum.roblox.com/u/{u}",
+    "probe_url": "https://devforum.roblox.com/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "FreeCodeCamp",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.freecodecamp.org/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Codecademy",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.codecademy.com/profiles/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "doesn't exist"
+    ]
+  },
+  {
+    "name": "CodeChef",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.codechef.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "does not exist"
+    ]
+  },
+  {
+    "name": "TopCoder",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://profiles.topcoder.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SPOJ",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.spoj.com/users/{u}/",
+    "not_found": [
+      "404",
+      "not found",
+      "no such user"
+    ]
+  },
+  {
+    "name": "DMOJ",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://dmoj.ca/user/{u}",
+    "not_found": [
+      "404",
+      "no such user",
+      "not found"
+    ]
+  },
+  {
+    "name": "Kattis",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://open.kattis.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "WakaTime",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://wakatime.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Daily.dev",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://app.daily.dev/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Peerlist",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://peerlist.io/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Wellfound",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://wellfound.com/u/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Replicate",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://replicate.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Weights & Biases",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://wandb.ai/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Civitai",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://civitai.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CodeSandbox",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://codesandbox.io/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "StackBlitz",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://stackblitz.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "JSFiddle",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://jsfiddle.net/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "RPubs",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://rpubs.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Sessionize",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://sessionize.com/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Notist",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://noti.st/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "OpenCollective",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://opencollective.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Liberapay",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://liberapay.com/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Polar.sh",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://polar.sh/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Quay.io",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://quay.io/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Ansible Galaxy",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://galaxy.ansible.com/ui/namespaces/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Terraform Registry",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://registry.terraform.io/namespaces/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Pub.dev",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://pub.dev/publishers/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Clojars",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://clojars.org/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Anaconda",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://anaconda.org/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "AUR (Arch Linux)",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://aur.archlinux.org/account/{u}",
+    "not_found": [
+      "404",
+      "could not find",
+      "not found"
+    ]
+  },
+  {
+    "name": "Homebrew / Gist",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://jsr.io/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "OpenSUSE OBS",
+    "category": "Packages",
+    "mode": "html",
+    "url": "https://build.opensuse.org/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Gentoo Bugs / Wiki",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://wiki.gentoo.org/wiki/User:{u}",
+    "not_found": [
+      "there is currently no text",
+      "404"
+    ]
+  },
+  {
+    "name": "Arch Wiki",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://wiki.archlinux.org/title/User:{u}",
+    "not_found": [
+      "there is currently no text",
+      "404"
+    ]
+  },
+  {
+    "name": "Rentry",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://rentry.co/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Rosetta Code",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://rosettacode.org/wiki/User:{u}",
+    "not_found": [
+      "there is currently no text",
+      "404"
+    ]
+  },
+  {
+    "name": "Grabcad",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://grabcad.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Thingiverse",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.thingiverse.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Printables",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.printables.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Cults3D",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://cults3d.com/en/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "MyMiniFactory",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://www.myminifactory.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "HackTheBox",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://app.hackthebox.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CyberDefenders",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://cyberdefenders.org/p/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "YesWeHack",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://yeswehack.com/hunters/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Immunefi",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://immunefi.com/profile/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Code4rena",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://code4rena.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Huntr",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://huntr.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CryptoHack",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://cryptohack.org/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CTFlearn",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://ctflearn.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Crackmes.one",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://crackmes.one/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "HackMyVM",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://hackmyvm.eu/profile/?user={u}",
+    "not_found": [
+      "404",
+      "not found",
+      "does not exist"
+    ]
+  },
+  {
+    "name": "0x00sec",
+    "category": "Security",
+    "mode": "json_api",
+    "url": "https://0x00sec.org/u/{u}",
+    "probe_url": "https://0x00sec.org/u/{u}.json",
+    "json_root": "user",
+    "json_exists": "username",
+    "fields": {
+      "display_name": "name",
+      "bio": "bio_raw"
+    }
+  },
+  {
+    "name": "VirusTotal Community",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://www.virustotal.com/gui/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "AlienVault OTX",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://otx.alienvault.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Wigle",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://wigle.net/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "BlueTeamLabs",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://blueteamlabs.online/public/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SecLists / PacketStorm",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://seclists.org/search?q={u}",
+    "not_found": [
+      "no results",
+      "404",
+      "not found"
+    ],
+    "require_text": "seclists.org/fulldisclosure"
+  },
+  {
+    "name": "Pwn.college",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://pwn.college/hacker/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "PicoCTF",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://play.picoctf.org/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "HackenProof",
+    "category": "Security",
+    "mode": "html",
+    "url": "https://hackenproof.com/hackers/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Threads",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.threads.net/@{u}",
+    "not_found": [
+      "sorry, this page isn't available",
+      "404"
+    ]
+  },
+  {
+    "name": "TikTok",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.tiktok.com/@{u}",
+    "not_found": [
+      "couldn't find this account",
+      "404"
+    ]
+  },
+  {
+    "name": "Instagram",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.instagram.com/{u}/",
+    "not_found": [
+      "sorry, this page isn't available",
+      "404"
+    ]
+  },
+  {
+    "name": "Facebook",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.facebook.com/{u}",
+    "not_found": [
+      "this content isn't available",
+      "page isn't available",
+      "404"
+    ]
+  },
+  {
+    "name": "Snapchat",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.snapchat.com/add/{u}",
+    "not_found": [
+      "sorry, we couldn't find",
+      "404"
+    ]
+  },
+  {
+    "name": "Kick",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://kick.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Rumble",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://rumble.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Odysee",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://odysee.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Dailymotion",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.dailymotion.com/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Gab",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://gab.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Minds",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.minds.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "MeWe",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://mewe.com/i/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Pixelfed.social",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://pixelfed.social/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Beacons",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://beacons.ai/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Solo.to",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://solo.to/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Campsite.bio",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://campsite.bio/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Lnk.bio",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://lnk.bio/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "AllMyLinks",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://allmylinks.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Taplink",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://taplink.cc/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Linkr",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://linkr.bio/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Koji",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://withkoji.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Gunslol",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://guns.lol/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "claim this username"
+    ]
+  },
+  {
+    "name": "Fakecrime",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://fakecrime.bio/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Imgur",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://imgur.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Tenor",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://tenor.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "9GAG",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://9gag.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Quora",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.quora.com/profile/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Ask.fm",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://ask.fm/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Tellonym",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://tellonym.me/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CuriousCat",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://curiouscat.live/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Foursquare",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://foursquare.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Strava",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.strava.com/athletes/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Untappd",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://untappd.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Vivino",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.vivino.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Couchsurfing",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.couchsurfing.com/people/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Geocaching",
+    "category": "Social",
+    "mode": "html",
+    "url": "https://www.geocaching.com/p/default.aspx?u={u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "VK",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://vk.com/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "page not found"
+    ]
+  },
+  {
+    "name": "OK.ru",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://ok.ru/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Habr",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://habr.com/en/users/{u}/",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "Pikabu",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://pikabu.ru/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Bilibili",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://space.bilibili.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Zhihu",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.zhihu.com/people/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Douban",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.douban.com/people/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CSDN",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://blog.csdn.net/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SegmentFault",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://segmentfault.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Note.com",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://note.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Hatena",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://profile.hatena.ne.jp/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Ameblo",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://ameblo.jp/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Pixiv",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.pixiv.net/en/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Velog",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://velog.io/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Tistory",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://{u}.tistory.com/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Naver Blog",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://blog.naver.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Xing",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.xing.com/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Meneame",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.meneame.net/user/{u}",
+    "not_found": [
+      "404",
+      "no existe"
+    ]
+  },
+  {
+    "name": "Wykop",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://wykop.pl/ludzie/{u}",
+    "not_found": [
+      "404",
+      "nie znaleziono"
+    ]
+  },
+  {
+    "name": "EksiSozluk",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://eksisozluk.com/biri/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Kaskus",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.kaskus.co.id/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "PTT / Dcard",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.dcard.tw/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Hsoub I/O",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://io.hsoub.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Mostaql",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://mostaql.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Khamsat",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://khamsat.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Plurk",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://www.plurk.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Blogger / Sapo",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://{u}.blogs.sapo.pt/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Gitee Pages",
+    "category": "Regional",
+    "mode": "html",
+    "url": "https://{u}.gitee.io",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "PSNProfiles",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://psnprofiles.com/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "doesn't exist"
+    ]
+  },
+  {
+    "name": "XboxGamertag",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://xboxgamertag.com/search/{u}",
+    "not_found": [
+      "404",
+      "gamertag doesn't exist",
+      "not found"
+    ]
+  },
+  {
+    "name": "TrueAchievements",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.trueachievements.com/gamer/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "TrueTrophies",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.truetrophies.com/gamer/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Exophase",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.exophase.com/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Backloggd",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.backloggd.com/u/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "HowLongToBeat",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://howlongtobeat.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Grouvee",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.grouvee.com/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Backloggery",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://backloggery.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "GOG",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.gog.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "osu!",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://osu.ppy.sh/users/{u}",
+    "not_found": [
+      "404",
+      "user not found"
+    ]
+  },
+  {
+    "name": "Jstris",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://jstris.jezevec10.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "PlanetMinecraft",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.planetminecraft.com/member/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SpigotMC",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.spigotmc.org/members/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Hypixel",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://plancke.io/hypixel/player/stats/{u}",
+    "not_found": [
+      "404",
+      "player does not exist"
+    ]
+  },
+  {
+    "name": "Faceit",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.faceit.com/en/players/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "OP.GG",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.op.gg/summoners/na/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Liquipedia",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://liquipedia.net/commons/User:{u}",
+    "not_found": [
+      "there is currently no text",
+      "404"
+    ]
+  },
+  {
+    "name": "BoardGameArena",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://boardgamearena.com/player?name={u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Online-Go (OGS)",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://online-go.com/user/view/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Moxfield",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.moxfield.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Archidekt",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.archidekt.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "TypeRacer",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://data.typeracer.com/pit/profile?user={u}",
+    "not_found": [
+      "404",
+      "not found",
+      "no user"
+    ]
+  },
+  {
+    "name": "Sporcle",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.sporcle.com/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "AniList",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://anilist.co/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Kitsu",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://kitsu.app/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Anime-Planet",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.anime-planet.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "GameJolt",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://gamejolt.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Kongregate",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.kongregate.com/accounts/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ArmorGames",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://armorgames.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SteamGifts",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.steamgifts.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Humble / Itch",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.speedrun.com/users/{u}/runs",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "PCGamingWiki",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.pcgamingwiki.com/wiki/User:{u}",
+    "not_found": [
+      "there is currently no text",
+      "404"
+    ]
+  },
+  {
+    "name": "MinecraftForum",
+    "category": "Gaming",
+    "mode": "html",
+    "url": "https://www.minecraftforum.net/members/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Cara",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://cara.app/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Sketchfab",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://sketchfab.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CGTrader",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.cgtrader.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "TurboSquid",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.turbosquid.com/Search/Artists/{u}",
+    "not_found": [
+      "404",
+      "no results",
+      "not found"
+    ]
+  },
+  {
+    "name": "LottieFiles",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://lottiefiles.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "IconFinder",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.iconfinder.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "NounProject",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://thenounproject.com/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CreativeMarket",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://creativemarket.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Envato",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://themeforest.net/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CodeCanyon",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://codecanyon.net/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Redbubble",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.redbubble.com/people/{u}/shop",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Society6",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://society6.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "TeePublic",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.teepublic.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "VSCO",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://vsco.co/{u}/gallery",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SmugMug",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://{u}.smugmug.com/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Glass.photo",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://glass.photo/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Lomography",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.lomography.com/homes/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "YouPic",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://youpic.com/photographer/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "EyeEm",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.eyeem.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "FurAffinity",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.furaffinity.net/user/{u}/",
+    "not_found": [
+      "this user cannot be found",
+      "404"
+    ]
+  },
+  {
+    "name": "Weasyl",
+    "category": "Design",
+    "mode": "html",
+    "url": "https://www.weasyl.com/~{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Discogs",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.discogs.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "RateYourMusic",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://rateyourmusic.com/~{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "AlbumOfTheYear",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.albumoftheyear.org/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Genius",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://genius.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "MuseScore",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://musescore.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Audiomack",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://audiomack.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Freesound",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://freesound.org/people/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Looperman",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.looperman.com/users/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ReverbNation",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.reverbnation.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Hearthis",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://hearthis.at/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Smule",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.smule.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Spotify",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://open.spotify.com/user/{u}",
+    "not_found": [
+      "404",
+      "page not found",
+      "couldn't find that page"
+    ]
+  },
+  {
+    "name": "Trakt",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://trakt.tv/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Serializd",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.serializd.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "TMDb",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.themoviedb.org/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Metacritic",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.metacritic.com/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "MUBI",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://mubi.com/en/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "StoryGraph",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://app.thestorygraph.com/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "LibraryThing",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://www.librarything.com/profile/{u}",
+    "not_found": [
+      "404",
+      "doesn't exist",
+      "not found"
+    ]
+  },
+  {
+    "name": "OpenLibrary",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://openlibrary.org/people/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "BookWyrm",
+    "category": "Media",
+    "mode": "html",
+    "url": "https://bookwyrm.social/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Write.as",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://write.as/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "BearBlog",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://{u}.bearblog.dev/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Micro.blog",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://micro.blog/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "LiveJournal",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://{u}.livejournal.com/",
+    "not_found": [
+      "404",
+      "not found",
+      "unknown journal"
+    ]
+  },
+  {
+    "name": "Dreamwidth",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://{u}.dreamwidth.org/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Wattpad",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://www.wattpad.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "user not found"
+    ]
+  },
+  {
+    "name": "ArchiveOfOurOwn",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://archiveofourown.org/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "RoyalRoad",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://www.royalroad.com/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Leanpub",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://leanpub.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Scribd",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://www.scribd.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Issuu",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://issuu.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Calameo",
+    "category": "Writing",
+    "mode": "html",
+    "url": "https://www.calameo.com/accounts/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "ResearchGate",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://www.researchgate.net/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Academia.edu",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://independent.academia.edu/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "OSF",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://osf.io/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Zenodo",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://zenodo.org/communities/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Figshare",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://figshare.com/authors/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Quizlet",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://quizlet.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Memrise",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://www.memrise.com/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Treehouse",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://teamtreehouse.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Coursera",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://www.coursera.org/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Udemy",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://www.udemy.com/user/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Skillshare",
+    "category": "Academic",
+    "mode": "html",
+    "url": "https://www.skillshare.com/en/profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "IndieHackers",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.indiehackers.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Crunchbase",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.crunchbase.com/person/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "F6S",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.f6s.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Fiverr",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.fiverr.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Freelancer",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.freelancer.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "99designs",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://99designs.com/profiles/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Contra",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://contra.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "PeoplePerHour",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.peopleperhour.com/freelancer/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Etsy",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.etsy.com/shop/{u}",
+    "not_found": [
+      "404",
+      "sorry, the page you were looking for was not found"
+    ]
+  },
+  {
+    "name": "eBay",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.ebay.com/usr/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "the user id you entered was not found"
+    ]
+  },
+  {
+    "name": "Depop",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.depop.com/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Poshmark",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://poshmark.com/closet/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Grailed",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.grailed.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Reverb",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://reverb.com/shop/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Slashdot",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://slashdot.org/~{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "does not exist"
+    ]
+  },
+  {
+    "name": "MetaFilter",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.metafilter.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Fark",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.fark.com/users/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "TripAdvisor",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.tripadvisor.com/Profile/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Yelp",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.yelp.com/user_details?userid={u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "AllTrails",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.alltrails.com/members/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Komoot",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://www.komoot.com/user/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Makerlog",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://getmakerlog.com/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "WIP.co",
+    "category": "Community",
+    "mode": "html",
+    "url": "https://wip.co/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Trello",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://trello.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Venmo",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://account.venmo.com/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CashApp",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://cash.app/${u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "PayPal.me",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://www.paypal.com/paypalme/{u}",
+    "not_found": [
+      "404",
+      "not found",
+      "couldn't find this profile"
+    ]
+  },
+  {
+    "name": "Calendly",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://calendly.com/{u}",
+    "not_found": [
+      "404",
+      "this calendly url is not valid"
+    ]
+  },
+  {
+    "name": "Cal.com",
+    "category": "Business",
+    "mode": "html",
+    "url": "https://cal.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Dune",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://dune.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Hey.xyz (Lens)",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://hey.xyz/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Rarible",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://rarible.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Foundation",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://foundation.app/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "SuperRare",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://superrare.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Zora",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://zora.co/@{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "FxHash",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://www.fxhash.xyz/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "MagicEden",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://magiceden.io/u/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "TradingView",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://www.tradingview.com/u/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Stocktwits",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://stocktwits.com/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "CoinMarketCap",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://coinmarketcap.com/community/profile/{u}/",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "MyFXBook",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://www.myfxbook.com/members/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Gitcoin",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://passport.gitcoin.co/#/dashboard/{u}",
+    "not_found": [
+      "404",
+      "not found"
+    ]
+  },
+  {
+    "name": "Bitcointalk",
+    "category": "Crypto",
+    "mode": "html",
+    "url": "https://bitcointalk.org/index.php?action=profile;u={u}",
+    "not_found": [
+      "404",
+      "not found",
+      "does not exist"
+    ]
+  }
 ]
