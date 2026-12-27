@@ -20,6 +20,21 @@ const platforms = [
   "BreachDirectory",
 ];
 
+const PLATFORM_HINTS = {
+  "Username Hunter": "Searches 454+ platforms (94 JSON APIs) for a username and mines bios, locations, websites & GitHub commit emails",
+  "Email Intel": "Keyless email OSINT: MX/SPF/DMARC, Gravatar, OpenPGP keys, XposedOrNot breaches, HudsonRock stealers & GitHub lookup",
+  "Domain Recon": "Keyless attack-surface recon: DoH DNS, multi-source subdomains, live HTTP tech stack, RDAP/ASN, TLS & InternetDB ports/CVEs",
+  GitHub: "Deep GitHub profile, repos, and public commit metadata",
+  Reddit: "Reddit profile activity, subreddits, and posting timezone",
+  StackOverflow: "StackOverflow reputation, badges, and top tags",
+  "Compromise Check": "Cross-checks email/handle against public breach & stealer feeds",
+  Medium: "Medium author profile and published articles",
+  Twitter: "Twitter / X profile metadata (requires optional API key)",
+  Snapchat: "Public Snapchat profile check",
+  "Search Engines": "Public DuckDuckGo search mentions for handle/name/keyword",
+  BreachDirectory: "Optional paid RapidAPI BreachDirectory lookup",
+};
+
 const DataCollection = () => {
   const [tab, setTab] = useState("complete");
   const [formData, setFormData] = useState({ username: "", email: "", domain: "", fullname: "", keyword: "" });
@@ -48,8 +63,9 @@ const DataCollection = () => {
   const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
   const togglePlatform = (platform) => setSelectedPlatforms({ ...selectedPlatforms, [platform]: !selectedPlatforms[platform] });
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
+  const hasFormInput = Object.values(formData).some((v) => v.trim() !== "");
+
+  const buildPayloadFromForm = () => {
     const selected =
       tab === "complete"
         ? [...platforms]
@@ -58,25 +74,24 @@ const DataCollection = () => {
             .map(([k]) => k);
 
     if (selected.length === 0) {
-      setMessage("Please select at least one platform.");
+      setMessage("Please select at least one collector source.");
       setMessageType("error");
-      return;
+      return null;
     }
 
     const filteredData = Object.fromEntries(Object.entries(formData).filter(([, v]) => v.trim() !== ""));
     if (Object.keys(filteredData).length === 0) {
-      setMessage("Please enter at least one field.");
+      setMessage("Please enter at least one target field (username, email, domain, name, or keyword).");
       setMessageType("error");
-      return;
+      return null;
     }
 
-    performSave(filteredData, selected);
+    return { ...filteredData, platforms: selected };
   };
 
-  const performSave = (filteredData, selected) => {
-    setSubmittedData([{ ...filteredData, platforms: selected }]);
+  const recordCollectedIdent = (payload) => {
     try {
-      const ident = filteredData.username || filteredData.email || filteredData.domain || filteredData.fullname || "";
+      const ident = payload.username || payload.email || payload.domain || payload.fullname || "";
       if (ident) {
         localStorage.setItem("last_identifier", ident);
         const raw = localStorage.getItem("collected_profiles");
@@ -90,9 +105,19 @@ const DataCollection = () => {
     } catch {
       // ignore storage errors
     }
-    setFormData({ username: "", email: "", domain: "", fullname: "", keyword: "" });
-    setSelectedPlatforms(Object.fromEntries(platforms.map((p) => [p, false])));
-    setMessage("Target queued. Click Start Processing to run collection.");
+  };
+
+  // Pressing Enter or clicking Start Collection runs immediately in 1 click
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    handleProcessing();
+  };
+
+  const performSave = (filteredData, selected) => {
+    const payload = { ...filteredData, platforms: selected };
+    setSubmittedData([payload]);
+    recordCollectedIdent(payload);
+    setMessage("Target queued. Click Start Collection to run.");
     setMessageType("success");
     setOutputs(Array(platforms.length).fill("Waiting..."));
   };
@@ -109,12 +134,15 @@ const DataCollection = () => {
   };
 
   const handleProcessing = async () => {
-    if (submittedData.length === 0) {
-      setMessage("No queued target. Save at least one target field first.");
-      setMessageType("error");
-      return;
+    let data = submittedData[0];
+    if (!data || hasFormInput) {
+      const built = buildPayloadFromForm();
+      if (!built) return;
+      data = built;
+      setSubmittedData([built]);
+      setOutputs(Array(platforms.length).fill("Waiting..."));
     }
-    const data = submittedData[0];
+
     const ident = data.username || data.email || data.domain || data.fullname || "";
     try {
       const raw = localStorage.getItem("collected_profiles");
@@ -129,11 +157,12 @@ const DataCollection = () => {
     } catch {
       // ignore
     }
-    startProcessingActual();
+    recordCollectedIdent(data);
+    startProcessingActual(data);
   };
 
-  const startProcessingActual = async () => {
-    const data = submittedData[0];
+  const startProcessingActual = async (explicitData) => {
+    const data = explicitData || submittedData[0];
     if (!data?.platforms || data.platforms.length === 0) {
       setMessage("No platforms selected.");
       setMessageType("error");
@@ -146,7 +175,8 @@ const DataCollection = () => {
     setProgressPercent(0);
     setCurrentPlatform("");
 
-    const newOutputs = [...outputs];
+    const newOutputs = Array(platforms.length).fill("Waiting...");
+    setOutputs([...newOutputs]);
 
     for (let i = 0; i < platforms.length; i++) {
       const platform = platforms[i];
@@ -317,6 +347,7 @@ const DataCollection = () => {
                           <button
                             key={p}
                             type="button"
+                            title={PLATFORM_HINTS[p] || p}
                             onClick={() => togglePlatform(p)}
                             className={`h-7 px-2.5 rounded-md border text-[12px] transition cursor-pointer ${
                               active
@@ -393,17 +424,21 @@ const DataCollection = () => {
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <button
                     type="submit"
-                    className={`h-9 px-4 rounded-md border text-[13px] font-medium cursor-pointer transition ${secondaryBtnCls}`}
+                    disabled={isProcessing || (!hasFormInput && submittedData.length === 0)}
+                    className={`h-9 px-4 rounded-md text-[13px] font-medium cursor-pointer transition ${primaryBtnCls}`}
                   >
-                    Queue Target
+                    {isProcessing ? "Collecting..." : "Start Collection"}
                   </button>
                   <button
                     type="button"
-                    onClick={handleProcessing}
-                    disabled={isProcessing || submittedData.length === 0}
-                    className={`h-9 px-4 rounded-md text-[13px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                    onClick={() => {
+                      const built = buildPayloadFromForm();
+                      if (built) performSave(built, built.platforms);
+                    }}
+                    disabled={isProcessing || !hasFormInput}
+                    className={`h-9 px-3.5 rounded-md border text-[12.5px] font-medium cursor-pointer transition ${secondaryBtnCls}`}
                   >
-                    {isProcessing ? "Collecting..." : "Start Processing"}
+                    Queue Only
                   </button>
                   <span className={`text-[11.5px] ml-auto ${mutedCls}`}>
                     Configure optional API keys in{" "}
@@ -649,7 +684,10 @@ const DataCollection = () => {
                     const payload = overwriteModal.data;
                     setOverwriteModal({ show: false, identifier: "", pendingAction: "", data: null });
                     if (action === "save") performSave(payload.filteredData, payload.selected);
-                    else if (action === "process") startProcessingActual();
+                    else if (action === "process") {
+                      recordCollectedIdent(payload);
+                      startProcessingActual(payload);
+                    }
                   }}
                   className={`h-8 px-3.5 rounded-md text-[12px] font-medium cursor-pointer ${primaryBtnCls}`}
                 >
