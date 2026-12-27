@@ -12,7 +12,7 @@ from json_repair import repair_json
 # Configuration
 # ==========================
 # model can be overridden via env CORRELATION_MODEL (used as first preference)
-MODEL = os.getenv("CORRELATION_MODEL", "tngtech/deepseek-r1t2-chimera:free")
+MODEL = os.getenv("CORRELATION_MODEL", "google/gemini-2.5-flash-lite")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")  # optional: can be provided via env or MongoDB
 
@@ -27,15 +27,16 @@ MAX_RETRIES = 3
 INITIAL_BACKOFF = 0.8  # seconds
 BACKOFF_FACTOR = 2.0
 
-# Ordered list of preferred OpenRouter models for correlation.
-# We will try the preferred model first (UI/env), then fall back through this list.
+# Ordered list of preferred OpenRouter models for correlation (live-verified).
+# We try the preferred model first (UI/env), then fall back through this list.
 OPENROUTER_MODEL_PRIORITY: List[str] = [
-    "nex-agi/deepseek-v3.1-nex-n1:free",
-    "tngtech/deepseek-r1t2-chimera:free",
-    "tngtech/deepseek-r1t-chimera:free",
-    "deepseek/deepseek-r1-0528:free",
-    "openai/gpt-oss-20b:free",
-    "openai/gpt-oss-120b:free",
+    "google/gemini-2.5-flash-lite",
+    "anthropic/claude-haiku-5.5",
+    "openai/gpt-4o-mini",
+    "deepseek/deepseek-v4.1-flash",
+    "google/gemini-3-flash-preview",
+    "anthropic/claude-sonnet-5.6",
+    "openrouter/free",
 ]
 
 # Safety keywords used to detect OSINT-related custom prompts

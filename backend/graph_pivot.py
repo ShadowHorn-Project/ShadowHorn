@@ -108,7 +108,11 @@ def build_username_pivot_graph(
         g.add_edge(source_node_id, lid, "located in")
 
     for site_url in (pivots.get("websites") or [])[:8]:
-        host = (urlparse(site_url).hostname or site_url).lower()
+        host = (urlparse(site_url).hostname or site_url).strip().lower().rstrip(".")
+        if host.startswith("www."):
+            host = host[4:]
+        if not host:
+            continue
         wid = _node_id("domain", host)
         g.add_node(wid, host, "threat_intel", ioc_type="domain", fullIoc=host, url=site_url, brandColor="#8b5cf6")
         g.add_edge(source_node_id, wid, "linked website")
@@ -320,6 +324,72 @@ def build_cti_pivot_graph(source_node_id: str, report: dict[str, Any]) -> dict[s
         g.add_node(mid, sig, "threat_intel", severity="critical", threat_score=95, description="MalwareBazaar signature", brandColor="#ef4444")
         g.add_edge(source_node_id, mid, "malware family")
 
+    # Key-powered CTI enrichment nodes (VirusTotal, AbuseIPDB, Shodan full API, AlienVault OTX)
+    vt = sources.get("virustotal") or {}
+    if vt and not vt.get("error"):
+        mal = int(vt.get("malicious") or 0)
+        susp = int(vt.get("suspicious") or 0)
+        if mal > 0 or susp > 0:
+            vtid = _node_id("vt", f"{report.get('ioc')}:{mal}")
+            g.add_node(
+                vtid,
+                f"VT: {vt.get('detection_ratio') or f'{mal} malicious'}",
+                "threat_intel",
+                severity="critical" if mal >= 5 else "high" if mal > 0 else "medium",
+                threat_score=min(100, mal * 10 + susp * 3),
+                description=f"VirusTotal: {mal} malicious, {susp} suspicious engines",
+                brandColor="#ef4444" if mal > 0 else "#f59e0b",
+            )
+            g.add_edge(source_node_id, vtid, "VirusTotal verdict")
+
+    abuse = sources.get("abuseipdb") or {}
+    if abuse and not abuse.get("error"):
+        conf = int(abuse.get("abuse_confidence_score") or 0)
+        if conf >= 25 or abuse.get("is_tor"):
+            abid = _node_id("abuse", f"{report.get('ioc')}:{conf}")
+            g.add_node(
+                abid,
+                f"AbuseIPDB {conf}%{' (Tor)' if abuse.get('is_tor') else ''}",
+                "threat_intel",
+                severity="critical" if conf >= 75 else "high" if abuse.get("is_tor") else "medium",
+                threat_score=conf,
+                description=f"ISP: {abuse.get('isp') or 'N/A'} · Reports: {abuse.get('total_reports', 0)}",
+                brandColor="#f97316",
+            )
+            g.add_edge(source_node_id, abid, "abuse telemetry")
+        if abuse.get("isp"):
+            isp_id = _node_id("org", abuse["isp"])
+            g.add_node(isp_id, abuse["isp"], "connection", description=f"ISP ({abuse.get('country_code') or ''})", brandColor="#14b8a6")
+            g.add_edge(source_node_id, isp_id, "ISP / network")
+
+    sh = sources.get("shodan") or {}
+    if sh and not sh.get("error") and sh.get("found"):
+        if sh.get("org"):
+            org_id = _node_id("org", sh["org"])
+            g.add_node(org_id, sh["org"], "connection", description=f"Shodan Org ({sh.get('asn') or 'ASN'})", brandColor="#14b8a6")
+            g.add_edge(source_node_id, org_id, "Shodan org")
+        for host in (sh.get("hostnames") or [])[:6]:
+            hid = _node_id("domain", host)
+            g.add_node(hid, host, "threat_intel", ioc_type="domain", fullIoc=host, description="Shodan reverse hostname", brandColor="#8b5cf6")
+            g.add_edge(source_node_id, hid, "hostname (Shodan)")
+        for port in (sh.get("ports") or [])[:12]:
+            pid = _node_id("port", f"{report.get('ioc')}:{port}")
+            g.add_node(pid, f"TCP/{port}", "activity", description="Open port (Shodan API)", brandColor="#0ea5e9")
+            g.add_edge(source_node_id, pid, "open port")
+        for cve in (sh.get("vulns") or [])[:12]:
+            cid = _node_id("cve", cve)
+            g.add_node(cid, cve, "threat_intel", ioc_type="cve", fullIoc=cve, severity="high", threat_score=75, brandColor="#ef4444")
+            g.add_edge(source_node_id, cid, "vulnerable to")
+
+    otx = sources.get("alienvault_otx") or {}
+    if otx and not otx.get("error"):
+        for pulse in (otx.get("pulses") or [])[:5]:
+            pname = pulse.get("name") if isinstance(pulse, dict) else str(pulse)
+            if pname:
+                plid = _node_id("pulse", pname)
+                g.add_node(plid, pname[:44], "threat_intel", severity="medium", description="AlienVault OTX Threat Pulse", brandColor="#f97316")
+                g.add_edge(source_node_id, plid, "OTX threat pulse")
+
     # Always attach a CTI verdict badge if no deeper sub-artifacts were returned
     if not g.nodes:
         vid = _node_id("verdict", f"{report.get('ioc')}:{score}")
@@ -383,6 +453,67 @@ def run_pivot_transform(
         graph = build_cti_pivot_graph(source_node_id, report)
         return {"transform": tf, "value": report["ioc"], **graph, "raw": report}
 
+    if tf == "deep_enrich":
+        # Key-powered multi-source pivot: chains recon + CTI feeds (VT, Shodan, AbuseIPDB, OTX, InternetDB, KEV/EPSS)
+        refanged = refang(raw_val).strip()
+        nodes_by_id: dict[str, dict[str, Any]] = {}
+        edges_by_id: dict[str, dict[str, Any]] = {}
+        parts: list[str] = []
+
+        def _merge(sub: dict[str, Any]) -> None:
+            for n in sub.get("nodes") or []:
+                nodes_by_id.setdefault(n["id"], n)
+            for e in sub.get("edges") or []:
+                edges_by_id.setdefault(e["id"], e)
+
+        if "@" in refanged and " " not in refanged:
+            clean_email = validate_email(refanged)
+            er = asyncio.run(analyze_email_async(clean_email, github_token=keys.get("github", "")))
+            g_em = build_email_pivot_graph(source_node_id, er)
+            _merge(g_em)
+            parts.append(f"Email ({er.get('risk_level', 'CLEAN')})")
+            dom = (er.get("domain_info") or {}).get("domain")
+            if dom and (er.get("domain_info") or {}).get("domain_type") == "custom_or_corporate":
+                dr = asyncio.run(recon_target_async(dom))
+                dom_nid = _node_id("domain", dom)
+                _merge(build_domain_pivot_graph(dom_nid if dom_nid in nodes_by_id else source_node_id, dr))
+                parts.append(f"Domain {dom}")
+        else:
+            ioc_kind = detect_ioc_type(refanged)
+            if ioc_kind in ("domain", "ip", "url"):
+                dom_val = _clean_domain_from_value(refanged)
+                clean_target, _ = normalize_target(dom_val)
+                dr = asyncio.run(recon_target_async(clean_target))
+                _merge(build_domain_pivot_graph(source_node_id, dr))
+                parts.append(f"Recon ({len((dr.get('summary') or {}).get('open_ports') or [])} ports)")
+                cr = lookup_ioc(clean_target, keys)
+                _merge(build_cti_pivot_graph(source_node_id, cr))
+                ts = cr.get("threat_score") or {}
+                parts.append(f"CTI {ts.get('score', 0)}/100")
+            elif ioc_kind in ("cve", "hash"):
+                cr = lookup_ioc(refanged, keys)
+                _merge(build_cti_pivot_graph(source_node_id, cr))
+                ts = cr.get("threat_score") or {}
+                parts.append(f"CTI {ts.get('score', 0)}/100")
+            else:
+                clean_user = validate_username(refanged)
+                ur = asyncio.run(hunt_username_async(clean_user))
+                _merge(build_username_pivot_graph(source_node_id, ur))
+                parts.append(f"{ur.get('total_found', 0)} accounts")
+                for em in ((ur.get("pivots") or {}).get("emails") or [])[:1]:
+                    er = asyncio.run(analyze_email_async(em, github_token=keys.get("github", "")))
+                    em_nid = _node_id("email", em)
+                    _merge(build_email_pivot_graph(em_nid if em_nid in nodes_by_id else source_node_id, er))
+                    parts.append(f"Email {em}")
+
+        return {
+            "transform": tf,
+            "value": refanged,
+            "nodes": list(nodes_by_id.values()),
+            "edges": list(edges_by_id.values()),
+            "summary": f"Deep enrich ({' + '.join(parts)}): +{len(nodes_by_id)} nodes",
+        }
+
     raise ValueError(
-        f"Unknown transform {transform!r} (valid: username_hunt, email_intel, domain_recon, cti_lookup)"
+        f"Unknown transform {transform!r} (valid: username_hunt, email_intel, domain_recon, cti_lookup, deep_enrich)"
     )
