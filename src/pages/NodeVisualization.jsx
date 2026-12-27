@@ -4,23 +4,10 @@ import CytoscapeComponent from "react-cytoscapejs";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 import { transformCorrelationToGraph } from "../utils/graphDataTransformer";
+import { GRAPH_TYPE_META as TYPE_META, buildGraphStylesheet, getNodeIconUri } from "../utils/graphIcons";
+import { buildDisplayGraphElements, runGraphLayout } from "../utils/graphLayout";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
-
-const TYPE_META = {
-  root: { label: "Target", color: "#f4f4f5", lightColor: "#18181b" },
-  username: { label: "Handle", color: "#3b82f6", lightColor: "#2563eb" },
-  source: { label: "Account", color: "#0ea5e9", lightColor: "#0284c7" },
-  email: { label: "Email", color: "#ec4899", lightColor: "#db2777" },
-  domain: { label: "Domain", color: "#8b5cf6", lightColor: "#7c3aed" },
-  ip: { label: "IP", color: "#6366f1", lightColor: "#4f46e5" },
-  cve: { label: "CVE", color: "#ef4444", lightColor: "#dc2626" },
-  threat_intel: { label: "Threat", color: "#f97316", lightColor: "#ea580c" },
-  activity: { label: "Service", color: "#64748b", lightColor: "#475569" },
-  location: { label: "Location", color: "#10b981", lightColor: "#059669" },
-  connection: { label: "Org", color: "#14b8a6", lightColor: "#0d9488" },
-  entity: { label: "Entity", color: "#f4f4f5", lightColor: "#18181b" },
-};
 
 function classifySeedInput(raw) {
   const cleaned = (raw || "")
@@ -108,6 +95,13 @@ function getNodePivotActions(node) {
 
   if (eff === "email" || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawVal)) {
     actions.push({
+      id: "deep_enrich_email",
+      label: "Deep Enrich (All Feeds + Keys)",
+      detail: "Email OSINT + corp domain recon",
+      transform: "deep_enrich",
+      value: rawVal,
+    });
+    actions.push({
       id: "email_intel",
       label: "Run Email Intel",
       detail: "DNS, PGP, breaches, stealers",
@@ -132,6 +126,13 @@ function getNodePivotActions(node) {
     (/^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(rawVal) && !rawVal.includes("@"))
   ) {
     actions.push({
+      id: "deep_enrich_domain",
+      label: "Deep Enrich (Recon + VT/Shodan/OTX)",
+      detail: "Chains keyless recon + active API keys",
+      transform: "deep_enrich",
+      value: rawVal,
+    });
+    actions.push({
       id: "domain_recon",
       label: "Scan Infrastructure",
       detail: "DNS, crt.sh, ports, CVEs, TLS",
@@ -148,6 +149,13 @@ function getNodePivotActions(node) {
   }
 
   if (eff === "ip" || node.ioc_type === "ip") {
+    actions.push({
+      id: "deep_enrich_ip",
+      label: "Deep Enrich (Shodan/VT/AbuseIPDB/OTX)",
+      detail: "Ports, CVEs, hostnames, ISP, pulses",
+      transform: "deep_enrich",
+      value: rawVal,
+    });
     actions.push({
       id: "cti_lookup",
       label: "Enrich IP Reputation",
@@ -180,6 +188,13 @@ function getNodePivotActions(node) {
     eff === "username" ||
     (eff === "root" && !rawVal.includes("@") && !rawVal.includes(".") && !/^CVE-/i.test(rawVal))
   ) {
+    actions.push({
+      id: "deep_enrich_user",
+      label: "Deep Enrich (126+ Sites + Mined Email)",
+      detail: "Username hunt + auto-pivot mined email",
+      transform: "deep_enrich",
+      value: cleanHandle,
+    });
     actions.push({
       id: "username_hunt",
       label: "Search 126+ Platforms",
@@ -252,11 +267,16 @@ const NodeVisualization = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const cyRef = useRef(null);
+  const elementsRef = useRef([]);
+  const pendingLayoutRef = useRef(null);
   const lastDeepLinkRef = useRef("");
 
   // Graph state
   const [elements, setElements] = useState([]);
-  const [layoutName, setLayoutName] = useState("cose");
+  const [layoutName, setLayoutName] = useState("tree-lr");
+  const [groupedTree, setGroupedTree] = useState(true);
+  const [collapsedIds, setCollapsedIds] = useState(() => new Set());
+  const [layoutSeq, setLayoutSeq] = useState(0);
   const [selectedNode, setSelectedNode] = useState(null);
   const [inspectorTab, setInspectorTab] = useState("entity");
   const [nodeSearch, setNodeSearch] = useState("");
@@ -264,6 +284,7 @@ const NodeVisualization = () => {
 
   // Persistent Case state
   const [activeCaseId, setActiveCaseId] = useState(null);
+  const [sourceProfileId, setSourceProfileId] = useState(null);
   const [caseTitle, setCaseTitle] = useState("Untitled Investigation");
   const [caseDescription, setCaseDescription] = useState("");
   const [caseStatus, setCaseStatus] = useState("open");
@@ -284,6 +305,19 @@ const NodeVisualization = () => {
   const [errorMsg, setErrorMsg] = useState("");
   const [trail, setTrail] = useState([]);
 
+  // AI Graph Analyst & Capabilities state
+  const [aiCatalog, setAiCatalog] = useState({ configured: false, models: [], default_model: "auto" });
+  const [selectedAiModel, setSelectedAiModel] = useState("auto");
+  const [aiAnalyzing, setAiAnalyzing] = useState(false);
+  const [aiAnalysis, setAiAnalysis] = useState(null);
+  const [activeKeyCount, setActiveKeyCount] = useState(0);
+
+  // Quick Manual Node adder
+  const [showAddNode, setShowAddNode] = useState(false);
+  const [customNodeType, setCustomNodeType] = useState("domain");
+  const [customNodeVal, setCustomNodeVal] = useState("");
+  const [customEdgeRel, setCustomEdgeRel] = useState("linked to");
+
   const refreshSavedCases = useCallback(() => {
     authFetch("/api/cases?limit=40")
       .then((r) => r.json())
@@ -300,17 +334,72 @@ const NodeVisualization = () => {
     return stamped;
   }, []);
 
+  const displayElements = useMemo(
+    () => buildDisplayGraphElements(elements, isDark, { groupedTree, collapsedIds }),
+    [elements, isDark, groupedTree, collapsedIds]
+  );
+
+  const toggleSubtreeCollapse = useCallback(
+    (nodeId) => {
+      if (!nodeId) return;
+      setCollapsedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(nodeId)) next.delete(nodeId);
+        else next.add(nodeId);
+        return next;
+      });
+      pendingLayoutRef.current = layoutName;
+      setLayoutSeq((s) => s + 1);
+    },
+    [layoutName]
+  );
+
   const runLayout = useCallback((name) => {
-    setTimeout(() => {
-      const cy = cyRef.current;
-      if (!cy || cy.nodes().length === 0) return;
-      try {
-        cy.layout(getLayoutConfig(name)).run();
-      } catch {
-        // ignore
-      }
-    }, 45);
+    pendingLayoutRef.current = name;
+    setLayoutSeq((s) => s + 1);
   }, []);
+
+  // Run pending Cytoscape layout reliably AFTER React commits new elements to CytoscapeComponent
+  useEffect(() => {
+    const requested = pendingLayoutRef.current;
+    if (!requested) return;
+    if (displayElements.length === 0) return;
+
+    let cancelled = false;
+    let attempts = 0;
+    const tryRun = () => {
+      if (cancelled) return;
+      const cy = cyRef.current;
+      if (cy && !cy.destroyed() && cy.nodes().length > 0) {
+        pendingLayoutRef.current = null;
+        try {
+          cy.resize();
+          runGraphLayout(cy, requested);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      attempts += 1;
+      if (attempts < 20) {
+        setTimeout(() => requestAnimationFrame(tryRun), 35);
+      }
+    };
+
+    const rafId = requestAnimationFrame(tryRun);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [displayElements, layoutSeq]);
+
+  // Clear cyRef when graph empties and CytoscapeComponent unmounts
+  useEffect(() => {
+    const hasNodes = elements.some((e) => !e.data?.source);
+    if (!hasNodes && !busyMessage) {
+      cyRef.current = null;
+    }
+  }, [elements, busyMessage]);
 
   // Serialize current Cytoscape elements (including x/y node positions)
   const snapshotGraph = useCallback(
@@ -432,6 +521,24 @@ const NodeVisualization = () => {
         setCorrelations(list);
       })
       .catch(() => {});
+
+    authFetch("/api/ai/models")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && Array.isArray(d.models)) {
+          setAiCatalog(d);
+          if (d.default_model) setSelectedAiModel(d.default_model);
+        }
+      })
+      .catch(() => {});
+
+    authFetch("/api/status")
+      .then((r) => r.json())
+      .then((d) => {
+        const cnt = Object.values(d?.apis || {}).filter(Boolean).length;
+        setActiveKeyCount(cnt);
+      })
+      .catch(() => {});
   }, [refreshSavedCases]);
 
   // Load a persisted Case from MongoDB
@@ -448,6 +555,7 @@ const NodeVisualization = () => {
         }
         const c = data.case;
         setActiveCaseId(c.id);
+        setSourceProfileId(c.source_profile_id || null);
         setCaseTitle(c.title || "Untitled Investigation");
         setCaseDescription(c.description || "");
         setCaseStatus(c.status || "open");
@@ -466,11 +574,18 @@ const NodeVisualization = () => {
           return obj;
         });
         const restoredEdges = (c.edges || []).map((e) => ({ data: e.data || e }));
-        const hasPositions = restoredNodes.length > 0 && restoredNodes.every((n) => !!n.position);
+        const hasValidPositions =
+          restoredNodes.length > 0 &&
+          restoredNodes.every((n) => !!n.position) &&
+          (restoredNodes.length === 1 ||
+            restoredNodes.some((n) => n.position.x !== 0 || n.position.y !== 0));
 
-        setElements([...restoredNodes, ...restoredEdges]);
+        const combined = [...restoredNodes, ...restoredEdges];
+        elementsRef.current = combined;
+        setCollapsedIds(new Set());
+        setElements(combined);
         setSaveState("saved");
-        runLayout(hasPositions ? "preset" : layoutName);
+        runLayout(hasValidPositions && !groupedTree ? "preset" : layoutName);
         lastDeepLinkRef.current = `case::${c.id}`;
         setSearchParams({ case: c.id }, { replace: true });
       } catch {
@@ -490,12 +605,14 @@ const NodeVisualization = () => {
       const res = await authFetch(`/api/cases/${encodeURIComponent(activeCaseId)}`, { method: "DELETE" });
       if (res.ok) {
         setActiveCaseId(null);
+        setSourceProfileId(null);
         setCaseTitle("Untitled Investigation");
         setCaseDescription("");
         setCaseStatus("open");
         setCaseSeverity("medium");
         setCaseTagsText("");
         setCaseNotes("");
+        elementsRef.current = [];
         setElements([]);
         setTrail([]);
         setSelectedNode(null);
@@ -508,31 +625,29 @@ const NodeVisualization = () => {
     }
   };
 
-  // Merge new nodes/edges into graph deduplicated and return merged array
+  // Merge new nodes/edges into graph deduplicated and return merged array synchronously
   const mergeGraphElements = useCallback(
     (newNodes, newEdges, replace = false) => {
-      let mergedResult = [];
-      setElements((prev) => {
-        const base = replace ? [] : prev;
-        const existingNodeIds = new Set(base.filter((e) => !e.data?.source).map((e) => e.data.id));
-        const existingEdgeIds = new Set(base.filter((e) => e.data?.source).map((e) => e.data.id));
+      const base = replace ? [] : elementsRef.current;
+      const existingNodeIds = new Set(base.filter((e) => !e.data?.source).map((e) => e.data.id));
+      const existingEdgeIds = new Set(base.filter((e) => e.data?.source).map((e) => e.data.id));
 
-        const additions = [];
-        for (const n of newNodes || []) {
-          if (!existingNodeIds.has(n.id)) {
-            existingNodeIds.add(n.id);
-            additions.push({ data: { ...n, effType: getEffectiveType(n) } });
-          }
+      const additions = [];
+      for (const n of newNodes || []) {
+        if (!existingNodeIds.has(n.id)) {
+          existingNodeIds.add(n.id);
+          additions.push({ data: { ...n, effType: getEffectiveType(n) } });
         }
-        for (const ed of newEdges || []) {
-          if (!existingEdgeIds.has(ed.id)) {
-            existingEdgeIds.add(ed.id);
-            additions.push({ data: { ...ed } });
-          }
+      }
+      for (const ed of newEdges || []) {
+        if (!existingEdgeIds.has(ed.id)) {
+          existingEdgeIds.add(ed.id);
+          additions.push({ data: { ...ed } });
         }
-        mergedResult = [...base, ...additions];
-        return mergedResult;
-      });
+      }
+      const mergedResult = [...base, ...additions];
+      elementsRef.current = mergedResult;
+      setElements(mergedResult);
       setSaveState((s) => (s === "saving" ? s : "dirty"));
       runLayout(layoutName);
       return mergedResult;
@@ -590,6 +705,7 @@ const NodeVisualization = () => {
       };
       if (replace) {
         setActiveCaseId(null);
+        setSourceProfileId(null);
         setCaseTitle(`Investigation: ${spec.label}`);
         setCaseNotes("");
         setCaseDescription("");
@@ -622,6 +738,7 @@ const NodeVisualization = () => {
           return;
         }
         setActiveCaseId(null);
+        setSourceProfileId(null);
         setCaseTitle(`Investigation: ${data.target}`);
         setCaseDescription(`Seeded from saved ${kind} recon`);
         setCaseNotes("");
@@ -670,6 +787,7 @@ const NodeVisualization = () => {
           edges.push({ id: `e-${rootId}-${nid}`, source: rootId, target: nid, relationship: item.ioc_type || "ioc" });
         });
         setActiveCaseId(null);
+        setSourceProfileId(null);
         setCaseTitle(`CTI: ${invName || "Recent"}`);
         setSelectedNode(null);
         mergeGraphElements(nodes, edges, true);
@@ -703,6 +821,7 @@ const NodeVisualization = () => {
           relationship: l.relationship || "linked",
         }));
         setActiveCaseId(null);
+        setSourceProfileId(null);
         setCaseTitle(`Correlation: ${identifier}`);
         setSelectedNode(null);
         mergeGraphElements(nodes, edges, true);
@@ -760,73 +879,9 @@ const NodeVisualization = () => {
     }
   }, [searchParams, loadSavedCase, loadSavedRecon, seedTarget]);
 
-  // Cytoscape style
-  const stylesheet = useMemo(() => {
-    const labelColor = isDark ? "#e4e4e7" : "#18181b";
-    const edgeColor = isDark ? "#2e313d" : "#d4d4d8";
-    const edgeTextColor = "#71717a";
-    const nodeBg = isDark ? "#16181f" : "#ffffff";
-
-    const typeRules = Object.entries(TYPE_META).map(([key, meta]) => ({
-      selector: `node[effType = "${key}"]`,
-      style: { "border-color": isDark ? meta.color : meta.lightColor },
-    }));
-
-    return [
-      {
-        selector: "node",
-        style: {
-          "background-color": nodeBg,
-          "border-width": 2,
-          "border-color": isDark ? "#52525b" : "#a1a1aa",
-          label: "data(label)",
-          color: labelColor,
-          "font-family": "Inter, system-ui, sans-serif",
-          "font-size": "11px",
-          "font-weight": 500,
-          "text-valign": "bottom",
-          "text-halign": "center",
-          "text-margin-y": 6,
-          "text-max-width": "110px",
-          "text-wrap": "ellipsis",
-          width: 30,
-          height: 30,
-        },
-      },
-      ...typeRules,
-      {
-        selector: "node[?isRoot]",
-        style: { width: 42, height: 42, "border-width": 3, "font-size": "12px", "font-weight": 600 },
-      },
-      {
-        selector: "edge",
-        style: {
-          width: 1.4,
-          "line-color": edgeColor,
-          "target-arrow-color": edgeColor,
-          "target-arrow-shape": "triangle",
-          "arrow-scale": 0.75,
-          "curve-style": "bezier",
-          label: "data(relationship)",
-          "font-family": "JetBrains Mono, monospace",
-          "font-size": "9px",
-          color: edgeTextColor,
-          "text-rotation": "autorotate",
-          "text-margin-y": -6,
-          "text-opacity": 0.75,
-        },
-      },
-      {
-        selector: "node:selected",
-        style: { "border-width": 3.5, "background-color": isDark ? "#232634" : "#f4f4f5" },
-      },
-      { selector: ".dimmed", style: { opacity: 0.18 } },
-      {
-        selector: ".highlighted",
-        style: { opacity: 1, "line-color": "#3b82f6", "target-arrow-color": "#3b82f6", width: 2 },
-      },
-    ];
-  }, [isDark]);
+  // Cytoscape style with vector logos/icons & orthogonal tree connectors
+  const isTreeMode = layoutName === "tree-lr" || layoutName === "tree-tb";
+  const stylesheet = useMemo(() => buildGraphStylesheet(isDark, isTreeMode), [isDark, isTreeMode]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -852,6 +907,11 @@ const NodeVisualization = () => {
     });
   }, [hiddenTypes, nodeSearch, elements]);
 
+  const toggleCollapseRef = useRef(toggleSubtreeCollapse);
+  useEffect(() => {
+    toggleCollapseRef.current = toggleSubtreeCollapse;
+  }, [toggleSubtreeCollapse]);
+
   const handleCyInit = useCallback((cy) => {
     if (cyRef.current === cy) return;
     cyRef.current = cy;
@@ -866,6 +926,13 @@ const NodeVisualization = () => {
       hood.addClass("highlighted");
     });
 
+    cy.on("dbltap", "node", (evt) => {
+      const node = evt.target;
+      if (node.data("hasChildren") || node.data("collapsed")) {
+        toggleCollapseRef.current(node.id());
+      }
+    });
+
     cy.on("tap", (evt) => {
       if (evt.target === cy) {
         setSelectedNode(null);
@@ -876,6 +943,21 @@ const NodeVisualization = () => {
     cy.on("dragfree", "node", () => {
       setSaveState((s) => (s === "saved" ? "dirty" : s));
     });
+
+    if (pendingLayoutRef.current && cy.nodes().length > 0) {
+      const req = pendingLayoutRef.current;
+      pendingLayoutRef.current = null;
+      requestAnimationFrame(() => {
+        if (!cy.destroyed() && cy.nodes().length > 0) {
+          try {
+            cy.resize();
+            runGraphLayout(cy, req);
+          } catch {
+            // ignore
+          }
+        }
+      });
+    }
   }, []);
 
   const nodeCount = useMemo(() => elements.filter((e) => !e.data?.source).length, [elements]);
@@ -975,6 +1057,114 @@ const NodeVisualization = () => {
 
   const pivotActions = useMemo(() => getNodePivotActions(selectedNode), [selectedNode]);
 
+  // Run AI Graph Analyst (Gemini / Claude / GPT / DeepSeek)
+  const runAiGraphAnalysis = async () => {
+    const { nodes, edges } = snapshotGraph();
+    if (nodes.length === 0) return;
+    setAiAnalyzing(true);
+    setErrorMsg("");
+    setInspectorTab("ai");
+    try {
+      const res = await authFetch("/api/graph/ai-analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nodes,
+          edges,
+          case_title: caseTitle,
+          notes: caseNotes,
+          model: selectedAiModel,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "AI graph analysis failed");
+      } else {
+        setAiAnalysis(data.analysis);
+        pushTrail({
+          action: `AI analysis (${data.analysis.model_used})`,
+          target: `${nodes.length} nodes`,
+          summary: `${data.analysis.threat_level} · ${data.analysis.inferred_connections?.length || 0} inferred links`,
+        });
+      }
+    } catch {
+      setErrorMsg("Unable to reach backend AI analyst");
+    } finally {
+      setAiAnalyzing(false);
+    }
+  };
+
+  // Apply AI-inferred connections onto the live Cytoscape canvas as dashed violet edges
+  const applyAiInferredLinks = () => {
+    if (!aiAnalysis?.inferred_connections?.length) return;
+    const newEdges = aiAnalysis.inferred_connections.map((c, idx) => ({
+      id: `ai-edge-${c.source_id}-${c.target_id}-${idx}`,
+      source: c.source_id,
+      target: c.target_id,
+      relationship: c.relationship,
+      aiInferred: true,
+    }));
+    const merged = mergeGraphElements([], newEdges, false);
+    const step = pushTrail({
+      action: "applied AI links",
+      target: `${newEdges.length} inferred edges`,
+      summary: aiAnalysis.model_used || "AI",
+    });
+    if (activeCaseId) {
+      setTimeout(() => {
+        saveActiveCase({ elements: merged, trail: [step, ...trail].slice(0, 60) });
+      }, 300);
+    }
+  };
+
+  // Highlight an AI-detected attack path on the Cytoscape canvas
+  const highlightNodeIds = (ids) => {
+    const cy = cyRef.current;
+    if (!cy || !ids?.length) return;
+    const idSet = new Set(ids);
+    const matched = cy.nodes().filter((n) => idSet.has(n.id()));
+    if (matched.length === 0) return;
+    cy.elements().removeClass("dimmed highlighted");
+    cy.elements().addClass("dimmed");
+    matched.removeClass("dimmed").addClass("highlighted");
+    matched.edgesWith(matched).removeClass("dimmed").addClass("highlighted");
+    cy.animate({ fit: { eles: matched, padding: 65 }, duration: 300 });
+  };
+
+  // Manually add a custom entity node (optionally linked to the selected node or root)
+  const handleAddCustomNode = (e) => {
+    e.preventDefault();
+    const val = customNodeVal.trim();
+    if (!val) return;
+    const nid = `manual-${customNodeType}-${Date.now().toString(36)}`;
+    const isIoc = ["domain", "ip", "cve"].includes(customNodeType);
+    const newNode = {
+      id: nid,
+      label: customNodeType === "username" ? `@${val.replace(/^@/, "")}` : val,
+      type: isIoc ? "threat_intel" : customNodeType,
+      ...(isIoc ? { ioc_type: customNodeType } : {}),
+      fullIoc: val.replace(/^@/, ""),
+      description: `Analyst-added ${customNodeType}`,
+    };
+    const anchor =
+      selectedNode?.id ||
+      elementsRef.current.find((el) => !el.data?.source && el.data?.isRoot)?.data?.id ||
+      elementsRef.current.find((el) => !el.data?.source)?.data?.id;
+    const newEdges = anchor
+      ? [{ id: `manual-edge-${anchor}-${nid}`, source: anchor, target: nid, relationship: customEdgeRel.trim() || "linked to" }]
+      : [];
+    const merged = mergeGraphElements([newNode], newEdges, false);
+    const step = pushTrail({ action: "added manual node", target: val, summary: customNodeType });
+    setCustomNodeVal("");
+    setShowAddNode(false);
+    setSelectedNode({ ...newNode, effType: getEffectiveType(newNode) });
+    if (activeCaseId) {
+      setTimeout(() => {
+        saveActiveCase({ elements: merged, trail: [step, ...trail].slice(0, 60) });
+      }, 300);
+    }
+  };
+
   return (
     <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
@@ -1026,6 +1216,15 @@ const NodeVisualization = () => {
 
             {activeCaseId && (
               <span className={`text-[11px] font-mono hidden xl:inline ${mutedCls}`}>{activeCaseId}</span>
+            )}
+            {sourceProfileId && (
+              <button
+                onClick={() => navigate(`/profiler?id=${encodeURIComponent(sourceProfileId)}`)}
+                className={`h-7 px-2 rounded-md border text-[11px] font-medium cursor-pointer ${secondaryBtnCls}`}
+                title="Jump back to the linked Unified Target Profile"
+              >
+                &larr; Source Profile
+              </button>
             )}
           </div>
 
@@ -1180,11 +1379,71 @@ const NodeVisualization = () => {
               }}
               className={`h-8 px-2 rounded-md border text-[12px] focus:outline-none cursor-pointer ${inputCls}`}
             >
-              <option value="cose">Layout: Force</option>
-              <option value="concentric">Layout: Radial</option>
-              <option value="breadthfirst">Layout: Hierarchy</option>
-              <option value="grid">Layout: Grid</option>
+              <option value="tree-lr">Tree: Left &rarr; Right</option>
+              <option value="tree-tb">Tree: Top &rarr; Down</option>
+              <option value="concentric">Radial Tree</option>
+              <option value="cose">Force Cluster</option>
+              <option value="grid">Grid</option>
             </select>
+
+            <button
+              onClick={() => {
+                setGroupedTree((g) => !g);
+                setCollapsedIds(new Set());
+                runLayout(layoutName);
+              }}
+              className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer ${
+                groupedTree
+                  ? isDark
+                    ? "bg-white/[0.08] border-zinc-500 text-zinc-100"
+                    : "bg-zinc-900 border-zinc-900 text-white"
+                  : secondaryBtnCls
+              }`}
+              title="Group large leaf fans (accounts, subdomains, ports, CVEs) into clean collapsible sub-tree branches"
+            >
+              Sub-Trees: {groupedTree ? "On" : "Off"}
+            </button>
+
+            {collapsedIds.size > 0 && (
+              <button
+                onClick={() => {
+                  setCollapsedIds(new Set());
+                  runLayout(layoutName);
+                }}
+                className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}
+              >
+                Expand All ({collapsedIds.size})
+              </button>
+            )}
+
+            <button
+              onClick={() => setShowAddNode((v) => !v)}
+              className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}
+              title="Manually add an entity node to the graph"
+            >
+              + Node
+            </button>
+
+            <button
+              onClick={runAiGraphAnalysis}
+              disabled={nodeCount === 0 || aiAnalyzing}
+              className={`h-8 px-3 rounded-md text-[12px] font-medium cursor-pointer transition disabled:opacity-40 ${
+                isDark
+                  ? "bg-violet-500/20 border border-violet-500/40 text-violet-300 hover:bg-violet-500/30"
+                  : "bg-violet-600 text-white hover:bg-violet-500"
+              }`}
+              title="Analyze graph entities, infer hidden links, and suggest pivots using Gemini / Claude / GPT"
+            >
+              {aiAnalyzing ? "Analyzing..." : "AI Analyze"}
+            </button>
+
+            <button
+              onClick={() => navigate("/settings")}
+              className={`h-8 px-2.5 rounded-md border text-[11px] font-mono cursor-pointer ${secondaryBtnCls}`}
+              title="Configure API keys for deeper graph enrichment & AI models"
+            >
+              {aiCatalog.configured ? `AI Ready · ${activeKeyCount} key(s)` : `Keyless · ${activeKeyCount} key(s)`}
+            </button>
 
             <button
               onClick={() => cyRef.current?.fit(undefined, 40)}
@@ -1197,10 +1456,12 @@ const NodeVisualization = () => {
             {nodeCount > 0 && (
               <button
                 onClick={() => {
+                  elementsRef.current = [];
                   setElements([]);
                   setSelectedNode(null);
                   setTrail([]);
                   setActiveCaseId(null);
+                  setSourceProfileId(null);
                   setCaseTitle("Untitled Investigation");
                   setCaseNotes("");
                   setCaseDescription("");
@@ -1216,6 +1477,47 @@ const NodeVisualization = () => {
             )}
           </div>
         </div>
+
+        {/* Manual Node Quick Adder */}
+        {showAddNode && (
+          <form onSubmit={handleAddCustomNode} className="app-surface rounded-lg p-3 mb-3 flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={customNodeType}
+              onChange={(e) => setCustomNodeType(e.target.value)}
+              className={`h-8 px-2 rounded-md border text-[12px] focus:outline-none ${inputCls}`}
+            >
+              <option value="domain">Domain</option>
+              <option value="ip">IP Address</option>
+              <option value="email">Email</option>
+              <option value="username">Username</option>
+              <option value="cve">CVE</option>
+              <option value="connection">Organization</option>
+              <option value="location">Location</option>
+              <option value="activity">Service / Artifact</option>
+            </select>
+            <input
+              type="text"
+              value={customNodeVal}
+              onChange={(e) => setCustomNodeVal(e.target.value)}
+              placeholder="Entity value (e.g. corp.io, 8.8.8.8, alice@corp.io)..."
+              className={`flex-1 min-w-[200px] h-8 px-2.5 rounded-md border text-[12px] font-mono focus:outline-none ${inputCls}`}
+              autoFocus
+            />
+            <input
+              type="text"
+              value={customEdgeRel}
+              onChange={(e) => setCustomEdgeRel(e.target.value)}
+              placeholder="Link label (e.g. owns, resolves to)"
+              className={`w-44 h-8 px-2.5 rounded-md border text-[12px] focus:outline-none ${inputCls}`}
+            />
+            <button type="submit" disabled={!customNodeVal.trim()} className={`h-8 px-3 rounded-md text-[12px] font-medium cursor-pointer ${primaryBtnCls}`}>
+              Add to Graph
+            </button>
+            <button type="button" onClick={() => setShowAddNode(false)} className={`h-8 px-2.5 rounded-md border text-[12px] cursor-pointer ${secondaryBtnCls}`}>
+              Cancel
+            </button>
+          </form>
+        )}
 
         {/* Status / Progress strip */}
         {busyMessage && (
@@ -1364,7 +1666,7 @@ const NodeVisualization = () => {
               </div>
             ) : (
               <CytoscapeComponent
-                elements={elements}
+                elements={displayElements}
                 stylesheet={stylesheet}
                 style={{ width: "100%", height: "100%" }}
                 cy={handleCyInit}
@@ -1376,10 +1678,11 @@ const NodeVisualization = () => {
           {/* Right Inspector: Entity | Notes | Trail */}
           <aside className="w-[340px] shrink-0 app-surface rounded-lg flex flex-col overflow-hidden">
             {/* Inspector Tabs */}
-            <div className={`px-3 pt-2 border-b flex items-center gap-4 ${borderCls}`}>
+            <div className={`px-3 pt-2 border-b flex items-center gap-3.5 ${borderCls}`}>
               {[
                 { id: "entity", label: "Entity" },
-                { id: "notes", label: "Case Notes" },
+                { id: "ai", label: "AI Analyst" },
+                { id: "notes", label: "Notes" },
                 { id: "trail", label: `Trail (${trail.length})` },
               ].map((t) => (
                 <button
@@ -1403,25 +1706,46 @@ const NodeVisualization = () => {
               <div className="flex-1 overflow-y-auto p-4 space-y-5 text-[12px]">
                 {selectedNode ? (
                   <>
-                    <div>
-                      <div className="flex items-center gap-1.5 mb-1">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{
-                            backgroundColor:
-                              (isDark
-                                ? TYPE_META[selectedNode.effType]?.color
-                                : TYPE_META[selectedNode.effType]?.lightColor) || "#71717a",
-                          }}
+                    <div className="flex items-start gap-2.5">
+                      <div
+                        className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                        style={{
+                          borderColor:
+                            (isDark
+                              ? TYPE_META[selectedNode.effType]?.color
+                              : TYPE_META[selectedNode.effType]?.lightColor) || "#52525b",
+                          backgroundColor:
+                            (isDark
+                              ? TYPE_META[selectedNode.effType]?.bgDark
+                              : TYPE_META[selectedNode.effType]?.bgLight) || "transparent",
+                        }}
+                      >
+                        <img
+                          src={selectedNode.iconUri || getNodeIconUri(selectedNode, isDark)}
+                          alt=""
+                          className="w-5 h-5 object-contain"
                         />
+                      </div>
+                      <div className="min-w-0 flex-1">
                         <span className={`text-[11px] font-medium ${mutedCls}`}>
                           {TYPE_META[selectedNode.effType]?.label || "Entity"}
                         </span>
+                        <h3 className="font-mono text-[13px] font-semibold break-all">
+                          {selectedNode.fullIoc || selectedNode.rawLabel || selectedNode.label}
+                        </h3>
                       </div>
-                      <h3 className="font-mono text-[13px] font-semibold break-all">
-                        {selectedNode.fullIoc || selectedNode.label}
-                      </h3>
                     </div>
+
+                    {(selectedNode.hasChildren || selectedNode.collapsed) && (
+                      <button
+                        onClick={() => toggleSubtreeCollapse(selectedNode.id)}
+                        className={`w-full h-8 rounded-md border text-[12px] font-medium cursor-pointer transition ${secondaryBtnCls}`}
+                      >
+                        {selectedNode.collapsed
+                          ? "Expand Sub-Tree Branch"
+                          : `Collapse Sub-Tree (${selectedNode.childCount || 0} children)`}
+                      </button>
+                    )}
 
                     {pivotActions.length > 0 && (
                       <div className="space-y-2">
@@ -1559,6 +1883,141 @@ const NodeVisualization = () => {
                     <p className="leading-relaxed">
                       Click <strong className={isDark ? "text-zinc-200" : "text-zinc-800"}>Save as Case</strong> to persist your graph layout, pivot trail, and analyst notes to MongoDB so you can resume anytime or generate a print-ready PDF/HTML Case Report.
                     </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB: AI ANALYST */}
+            {inspectorTab === "ai" && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[12px]">
+                <div className="space-y-2">
+                  <label className={`block text-[11px] font-medium ${mutedCls}`}>AI Model (Gemini · Claude · GPT · DeepSeek)</label>
+                  <select
+                    value={selectedAiModel}
+                    onChange={(e) => setSelectedAiModel(e.target.value)}
+                    className={`w-full h-8 px-2 rounded-md border text-[11.5px] focus:outline-none cursor-pointer ${inputCls}`}
+                  >
+                    <option value="auto">Auto (Best Configured)</option>
+                    {(aiCatalog.models || []).map((m) => (
+                      <option key={m.id} value={m.id} disabled={!m.available}>
+                        {m.label}{m.available ? ` (${m.route})` : " — add key in Settings"}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={runAiGraphAnalysis}
+                    disabled={nodeCount === 0 || aiAnalyzing}
+                    className={`w-full h-8 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                  >
+                    {aiAnalyzing ? "Analyzing Graph..." : "Run AI Graph Analysis"}
+                  </button>
+                  {!aiCatalog.configured && (
+                    <p className={`text-[11px] ${mutedCls}`}>
+                      Add an OpenRouter, Gemini, or Claude key in{" "}
+                      <button onClick={() => navigate("/settings")} className="text-blue-400 underline cursor-pointer">
+                        Settings
+                      </button>{" "}
+                      to enable AI graph analysis.
+                    </p>
+                  )}
+                </div>
+
+                {aiAnalysis && (
+                  <div className={`pt-3 border-t space-y-4 ${borderCls}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2 py-0.5 rounded border text-[10.5px] font-mono uppercase bg-violet-500/15 text-violet-300 border-violet-500/30">
+                        {aiAnalysis.threat_level}
+                      </span>
+                      <span className={`font-mono text-[10.5px] truncate ${mutedCls}`}>
+                        {aiAnalysis.provider_used}: {aiAnalysis.model_used}
+                      </span>
+                    </div>
+
+                    {aiAnalysis.executive_brief && (
+                      <div className="space-y-1">
+                        <div className={`text-[11px] font-medium ${mutedCls}`}>Executive Brief</div>
+                        <p className="leading-relaxed">{aiAnalysis.executive_brief}</p>
+                      </div>
+                    )}
+
+                    {(aiAnalysis.key_findings || []).length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className={`text-[11px] font-medium ${mutedCls}`}>Key Findings</div>
+                        <ul className="list-disc pl-4 space-y-1 leading-relaxed">
+                          {aiAnalysis.key_findings.map((f, i) => (
+                            <li key={i}>{f}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {(aiAnalysis.inferred_connections || []).length > 0 && (
+                      <div className={`pt-3 border-t space-y-2 ${borderCls}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[11px] font-medium ${mutedCls}`}>
+                            Inferred Hidden Links ({aiAnalysis.inferred_connections.length})
+                          </span>
+                          <button
+                            onClick={applyAiInferredLinks}
+                            className="px-2 py-0.5 rounded text-[11px] font-medium bg-violet-500/20 text-violet-300 border border-violet-500/35 hover:bg-violet-500/30 cursor-pointer"
+                          >
+                            Apply to Graph
+                          </button>
+                        </div>
+                        <div className="space-y-1.5">
+                          {aiAnalysis.inferred_connections.map((c, idx) => (
+                            <div key={idx} className={`p-2 rounded-md border ${borderCls} ${isDark ? "bg-[#0d0e12]" : "bg-zinc-50"}`}>
+                              <div className="font-mono text-[11px] text-violet-400">{c.relationship} ({c.confidence})</div>
+                              <p className={`text-[11px] mt-0.5 ${mutedCls}`}>{c.rationale}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {(aiAnalysis.attack_paths || []).length > 0 && (
+                      <div className={`pt-3 border-t space-y-2 ${borderCls}`}>
+                        <div className={`text-[11px] font-medium ${mutedCls}`}>Exposure / Attack Paths</div>
+                        {aiAnalysis.attack_paths.map((ap, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => highlightNodeIds(ap.node_ids)}
+                            className={`w-full p-2.5 rounded-md border text-left transition cursor-pointer ${borderCls} ${
+                              isDark ? "bg-[#0d0e12] hover:border-zinc-500" : "bg-zinc-50 hover:border-zinc-400"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-[11.5px]">{ap.title}</span>
+                              <span className="text-[10px] font-mono uppercase text-red-400">{ap.severity}</span>
+                            </div>
+                            <p className={`text-[11px] mt-0.5 ${mutedCls}`}>{ap.summary}</p>
+                            <div className="text-[10px] text-blue-400 mt-1">Click to highlight {ap.node_ids.length} nodes on canvas &rarr;</div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {(aiAnalysis.recommended_pivots || []).length > 0 && (
+                      <div className={`pt-3 border-t space-y-2 ${borderCls}`}>
+                        <div className={`text-[11px] font-medium ${mutedCls}`}>AI-Recommended Next Pivots</div>
+                        {aiAnalysis.recommended_pivots.map((pv, idx) => (
+                          <div key={idx} className={`p-2.5 rounded-md border space-y-1.5 ${borderCls} ${isDark ? "bg-[#0d0e12]" : "bg-zinc-50"}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] font-medium truncate">{pv.value}</span>
+                              <button
+                                disabled={!!busyMessage}
+                                onClick={() => executePivot(pv.transform, pv.value, pv.node_id)}
+                                className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer shrink-0 ${primaryBtnCls}`}
+                              >
+                                Run &rarr;
+                              </button>
+                            </div>
+                            <p className={`text-[11px] ${mutedCls}`}>{pv.reason}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
