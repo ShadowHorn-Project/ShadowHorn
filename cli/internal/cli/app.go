@@ -539,6 +539,7 @@ func (a *App) cmdCreds(ctx context.Context, args []string) error {
 		fs := flag.NewFlagSet("creds reset", flag.ContinueOnError)
 		fs.SetOutput(a.Err)
 		customPw := fs.String("password", "", "new password (leave empty to auto-generate a strong random password)")
+		fs.StringVar(customPw, "pass", "", "alias for --password")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -549,8 +550,8 @@ func (a *App) cmdCreds(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-		} else if len(newPw) < 8 {
-			return errors.New("password must be at least 8 characters")
+		} else if len(newPw) < 4 {
+			return errors.New("password must be at least 4 characters")
 		}
 
 		if err := a.RT.ResetPasswordInBackend(ctx, cfg, cfg.Username, newPw); err != nil {

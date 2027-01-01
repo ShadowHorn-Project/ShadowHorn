@@ -11,12 +11,14 @@ import html as html_lib
 import json
 import logging
 import os
+import queue
 import re
 import socket
+import threading
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 from urllib.parse import quote, urlparse
 
 import aiohttp
@@ -34,8 +36,8 @@ META_TAG_RE = re.compile(r"<meta\s+([^>]+)>", re.IGNORECASE)
 ATTR_RE = re.compile(r'([a-zA-Z0-9:_-]+)\s*=\s*["\']([^"\']*)["\']')
 
 MAX_BODY_BYTES = 128 * 1024
-DEFAULT_CONCURRENCY = 30
-DEFAULT_TIMEOUT = 10.0
+DEFAULT_CONCURRENCY = 40
+DEFAULT_TIMEOUT = 8.0
 
 
 def _connector_family() -> int:
@@ -384,6 +386,7 @@ async def hunt_username_async(
     concurrency: int = DEFAULT_CONCURRENCY,
     timeout: float = DEFAULT_TIMEOUT,
     sites: list[dict[str, Any]] | None = None,
+    on_result: Callable[[dict[str, Any], int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Scan all curated platforms concurrently and aggregate discovered profiles & pivots."""
     clean_user = validate_username(username)
@@ -402,13 +405,27 @@ async def hunt_username_async(
     )
     client_timeout = aiohttp.ClientTimeout(
         total=timeout,
-        sock_connect=min(timeout, 6.0),
-        sock_read=timeout,
+        sock_connect=min(timeout, 4.5),
+        sock_read=min(timeout, 5.5),
     )
 
+    total_sites = len(catalog)
+    raw_results: list[dict[str, Any]] = []
     async with aiohttp.ClientSession(connector=connector, timeout=client_timeout) as session:
-        tasks = [_check_single_site(session, semaphore, site, clean_user) for site in catalog]
-        raw_results = await asyncio.gather(*tasks)
+        tasks = [
+            asyncio.create_task(_check_single_site(session, semaphore, site, clean_user))
+            for site in catalog
+        ]
+        checked = 0
+        for coro in asyncio.as_completed(tasks):
+            res = await coro
+            raw_results.append(res)
+            checked += 1
+            if on_result is not None:
+                try:
+                    on_result(res, checked, total_sites)
+                except Exception:
+                    pass
 
     found_profiles = [r for r in raw_results if r.get("found")]
     # Rank high-confidence & API-verified profiles first, then alphabetically.
@@ -526,3 +543,68 @@ def hunt_username(
             timeout=timeout,
         )
     )
+
+
+def stream_username_hunt(
+    username: str,
+    categories: list[str] | None = None,
+    concurrency: int = DEFAULT_CONCURRENCY,
+    timeout: float = DEFAULT_TIMEOUT,
+    sites: list[dict[str, Any]] | None = None,
+) -> Iterator[dict[str, Any]]:
+    """Yield live hit & progress events as each site finishes, ending with full 'done' report."""
+    clean_user = validate_username(username)
+    catalog = sites if sites is not None else load_sites()
+    if categories:
+        cat_set = {c.strip().lower() for c in categories if c.strip()}
+        catalog = [s for s in catalog if s.get("category", "").lower() in cat_set]
+
+    ev_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+    found_counter = {"n": 0}
+
+    def _on_result(res: dict[str, Any], checked: int, total: int) -> None:
+        if res.get("found"):
+            found_counter["n"] += 1
+            ev_queue.put({
+                "type": "hit",
+                "profile": res,
+                "checked": checked,
+                "total": total,
+                "found": found_counter["n"],
+            })
+        elif checked % 12 == 0 or checked == total:
+            ev_queue.put({
+                "type": "progress",
+                "checked": checked,
+                "total": total,
+                "found": found_counter["n"],
+            })
+
+    def _worker() -> None:
+        try:
+            report = asyncio.run(
+                hunt_username_async(
+                    username=clean_user,
+                    categories=None,
+                    concurrency=concurrency,
+                    timeout=timeout,
+                    sites=catalog,
+                    on_result=_on_result,
+                )
+            )
+            ev_queue.put({"type": "done", "result": report})
+        except Exception as exc:
+            ev_queue.put({"type": "error", "error": str(exc)})
+        finally:
+            ev_queue.put(None)
+
+    yield {"type": "start", "username": clean_user, "total_sites": len(catalog)}
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    while True:
+        item = ev_queue.get()
+        if item is None:
+            break
+        yield item
+    t.join(timeout=2.0)

@@ -8,7 +8,7 @@ import datetime
 import queue
 import threading
 from pathlib import Path
-from flask import Flask, request, jsonify, make_response, Response
+from flask import Flask, request, jsonify, make_response, Response, stream_with_context
 from flask_cors import CORS
 from db import get_mongo_client
 from storage_utils import safe_write_json, sanitize_filename_part
@@ -26,7 +26,7 @@ from compromise_checker import check_user_compromise as compromise_osint
 from breach_directory import fetch_breachdirectory
 from profile_osint import ProfileOSINT
 from duckduckgo_collector import collect_osint_sync
-from username_hunter import hunt_username_async, get_catalog_summary
+from username_hunter import hunt_username_async, get_catalog_summary, stream_username_hunt
 from email_osint import analyze_email_async
 from domain_recon import recon_target_async, normalize_target
 from graph_pivot import (
@@ -2030,6 +2030,54 @@ def osint_username_hunt():
         print(f"MongoDB save error for Username Hunter: {e}")
 
     return jsonify({"status": "success", "result": report}), 200
+
+
+@app.route("/api/osint/username-hunt/stream", methods=["POST"])
+@require_auth
+def osint_username_hunt_stream():
+    """Stream live username discovery hits via Server-Sent Events (SSE) as each platform resolves."""
+    data = request.get_json() or {}
+    username = (data.get("username") or "").strip()
+    categories = data.get("categories")
+    if not username:
+        return jsonify({"error": "username is required"}), 400
+
+    def _generate():
+        try:
+            for event in stream_username_hunt(username, categories=categories):
+                if event.get("type") == "done" and isinstance(event.get("result"), dict):
+                    report = event["result"]
+                    ident = sanitize_identifier(report["username"])
+                    save_platform_json(ident, "Username Hunter", report)
+                    try:
+                        collections["Username Hunter"].update_one(
+                            {"identifier": ident},
+                            {
+                                "$set": {
+                                    "identifier": ident,
+                                    "collected_at": datetime.datetime.utcnow(),
+                                    "data": report,
+                                }
+                            },
+                            upsert=True,
+                        )
+                    except Exception as e:
+                        print(f"MongoDB save error for Username Hunter stream: {e}")
+                yield f"data: {json.dumps(event, default=str)}\n\n"
+        except ValueError as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': f'Username hunt failed: {exc}'})}\n\n"
+
+    return Response(
+        stream_with_context(_generate()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 @app.route("/api/osint/email-intel", methods=["POST"])

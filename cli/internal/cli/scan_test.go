@@ -223,3 +223,61 @@ func TestCmdLoginSavesCredentials(t *testing.T) {
 		t.Fatalf("unexpected login output: %s", out.String())
 	}
 }
+
+func TestCmdScanUsernameStreamsLiveHits(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/login":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-stream", "must_change_password": false})
+		case "/api/osint/username-hunt/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			writeEv := func(ev map[string]any) {
+				b, _ := json.Marshal(ev)
+				_, _ = w.Write([]byte("data: " + string(b) + "\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			writeEv(map[string]any{"type": "start", "username": "torvalds", "total_sites": 2})
+			writeEv(map[string]any{
+				"type": "hit", "checked": 1, "total": 2, "found": 1,
+				"profile": map[string]any{
+					"site": "GitHub", "category": "Developer", "verification": "json_api",
+					"confidence": "high", "url": "https://github.com/torvalds",
+					"metadata": map[string]any{"location": "Portland, OR"},
+				},
+			})
+			writeEv(map[string]any{
+				"type": "done",
+				"result": map[string]any{
+					"username": "torvalds", "total_checked": 2, "total_found": 1,
+					"high_confidence_found": 1, "elapsed_seconds": 0.42,
+					"pivots": map[string]any{"locations": []string{"Portland, OR"}},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	app := &App{
+		HomeDir: t.TempDir(),
+		Build:   BuildInfo{Version: "v1.2.2"},
+		In:      strings.NewReader(""),
+		Out:     &out,
+		Err:     &bytes.Buffer{},
+	}
+	if err := app.Run(context.Background(), []string{"scan", "torvalds", "--url", srv.URL, "--user", "shadowhorn", "--pass", "kali"}); err != nil {
+		t.Fatalf("streaming scan failed: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{"ShadowHorn", "[+]", "[API ]", "[HIGH]", "GitHub", "Portland, OR", "1 found", "Tree Graph"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("streaming scan output missing %q:\n%s", want, got)
+		}
+	}
+}

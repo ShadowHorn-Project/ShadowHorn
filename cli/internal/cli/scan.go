@@ -296,7 +296,7 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 	}
 
 	if statusCode != http.StatusOK || tok == "" {
-		return nil, baseURL, fmt.Errorf("authentication failed at %s (HTTP %d): run `shadowhorn login` to sync your Web UI password, or pass --user/--pass", baseURL, statusCode)
+		return nil, baseURL, fmt.Errorf("authentication failed at %s (HTTP %d): run `shadowhorn login` to sync your Web UI password, `shadowhorn creds reset` if forgotten, or pass --user/--pass", baseURL, statusCode)
 	}
 	if mustChange {
 		return nil, baseURL, fmt.Errorf("account %q requires password rotation first — log in at %s/login or run `shadowhorn creds reset`", user, baseURL)
@@ -344,6 +344,7 @@ func (a *App) cmdScan(ctx context.Context, args []string, forceProfile bool) err
 	categories := fs.String("categories", "", "Comma-separated categories for username hunt (e.g. Developer,Security)")
 	openGraph := fs.Bool("open", false, "Open the interactive Tree / Sub-Tree Entity Graph in your browser")
 	asJSON := fs.Bool("json", false, "Print raw JSON output (for piping to jq/scripts)")
+	noColor := fs.Bool("no-color", false, "Disable ANSI colors and live spinner")
 	apiURL := fs.String("url", "", "ShadowHorn URL (default: config or http://127.0.0.1:8080)")
 	user := fs.String("user", "", "ShadowHorn username (or SHADOWHORN_USER)")
 	pass := fs.String("pass", "", "ShadowHorn password (or SHADOWHORN_PASS)")
@@ -377,21 +378,22 @@ func (a *App) cmdScan(ctx context.Context, args []string, forceProfile bool) err
 		return err
 	}
 
+	st := newStyle(a.Out, *noColor || *asJSON)
 	if !*asJSON {
-		fmt.Fprintf(a.Out, "\n  ShadowHorn Scan · %s (%s)\n  %s\n", cleanTarget, mode, strings.Repeat("─", 56))
+		printCyberBanner(a.Out, st, a.Build.Version, cleanTarget, mode)
 	}
 
 	switch mode {
 	case "profile":
-		return a.runProfileScan(ctx, client, baseURL, cleanTarget, *hint, *openGraph, *asJSON)
+		return a.runProfileScan(ctx, client, baseURL, cleanTarget, *hint, *openGraph, *asJSON, st)
 	case "username":
-		return a.runUsernameScan(ctx, client, baseURL, cleanTarget, *categories, *openGraph, *asJSON)
+		return a.runUsernameScan(ctx, client, baseURL, cleanTarget, *categories, *openGraph, *asJSON, st)
 	case "email":
-		return a.runEmailScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON)
+		return a.runEmailScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, st)
 	case "domain":
-		return a.runDomainScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON)
+		return a.runDomainScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, st)
 	case "ioc":
-		return a.runIOCScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON)
+		return a.runIOCScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, st)
 	default:
 		return fmt.Errorf("unsupported scan type %q (use auto, username, email, domain, ioc, or profile)", mode)
 	}
@@ -431,7 +433,87 @@ func (a *App) printJSONOut(v any) error {
 	return enc.Encode(v)
 }
 
-func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, username, categories string, openGraph, asJSON bool) error {
+func formatHitMetaHint(m map[string]any) string {
+	meta, ok := m["metadata"].(map[string]any)
+	if !ok || len(meta) == 0 {
+		return ""
+	}
+	var parts []string
+	if name := strings.TrimSpace(fmt.Sprint(meta["display_name"])); name != "" && name != "<nil>" {
+		parts = append(parts, truncateStr(name, 26))
+	}
+	if loc := strings.TrimSpace(fmt.Sprint(meta["location"])); loc != "" && loc != "<nil>" {
+		parts = append(parts, truncateStr(loc, 22))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " · " + strings.Join(parts, " | ")
+}
+
+func printUsernameHitLine(out io.Writer, st ansiStyle, m map[string]any) {
+	ver := fmt.Sprint(m["verification"])
+	conf := fmt.Sprint(m["confidence"])
+	site := truncateStr(fmt.Sprint(m["site"]), 19)
+	cat := truncateStr(fmt.Sprint(m["category"]), 11)
+	profileURL := fmt.Sprint(m["url"])
+	hint := formatHitMetaHint(m)
+
+	fmt.Fprintf(out, "  %s %s %s %-19s %-11s %s%s\n",
+		st.boldGreen("[+]"),
+		st.checkBadge(ver),
+		st.confBadge(conf),
+		st.white(site),
+		st.magenta(cat),
+		st.cyan(profileURL),
+		st.gray(hint),
+	)
+}
+
+func (c *apiClient) postSSE(ctx context.Context, path string, payload any, onEvent func(map[string]any)) (int, error) {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(b))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+
+	streamHTTP := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := streamHTTP.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, nil
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if raw == "" {
+			continue
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(raw), &ev); err == nil {
+			onEvent(ev)
+		}
+	}
+	return resp.StatusCode, scanner.Err()
+}
+
+func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, username, categories string, openGraph, asJSON bool, st ansiStyle) error {
 	payload := map[string]any{"username": username}
 	if strings.TrimSpace(categories) != "" {
 		var cats []string
@@ -444,59 +526,112 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 			payload["categories"] = cats
 		}
 	}
-	resp, status, err := c.postJSON(ctx, "/api/osint/username-hunt", payload)
-	if err != nil {
-		return err
-	}
-	if status != http.StatusOK {
-		return fmt.Errorf("username scan failed (HTTP %d): %v", status, resp["error"])
-	}
-	if asJSON {
-		return a.printJSONOut(resp["result"])
-	}
 
-	res, _ := resp["result"].(map[string]any)
-	found, _ := res["found_profiles"].([]any)
-	fmt.Fprintf(a.Out, "  Found      : %v / %v sites (high-confidence: %v) in %vs\n\n",
-		res["total_found"], res["total_checked"], res["high_confidence_found"], res["elapsed_seconds"])
+	var res map[string]any
+	streamedHits := 0
 
-	if len(found) > 0 {
-		fmt.Fprintf(a.Out, "  %-22s %-13s %-8s %s\n", "PLATFORM", "CATEGORY", "CHECK", "URL")
-		fmt.Fprintf(a.Out, "  %s\n", strings.Repeat("─", 78))
-		for _, item := range found {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
+	// Try live SSE streaming first so hits print in real time as each platform resolves.
+	if !asJSON {
+		sp := startSpinner(a.Err, st, "Hunting platforms")
+		var streamErrMsg string
+		status, sErr := c.postSSE(ctx, "/api/osint/username-hunt/stream", payload, func(ev map[string]any) {
+			switch fmt.Sprint(ev["type"]) {
+			case "start":
+				if tot, ok := ev["total_sites"].(float64); ok {
+					sp.Update("Scanning platforms", 0, int(tot), 0)
+				}
+			case "hit":
+				sp.Clear()
+				if prof, ok := ev["profile"].(map[string]any); ok {
+					printUsernameHitLine(a.Out, st, prof)
+					streamedHits++
+				}
+				checked, _ := ev["checked"].(float64)
+				total, _ := ev["total"].(float64)
+				foundN, _ := ev["found"].(float64)
+				sp.Update("Scanning platforms", int(checked), int(total), int(foundN))
+			case "progress":
+				checked, _ := ev["checked"].(float64)
+				total, _ := ev["total"].(float64)
+				foundN, _ := ev["found"].(float64)
+				sp.Update("Scanning platforms", int(checked), int(total), int(foundN))
+			case "done":
+				if r, ok := ev["result"].(map[string]any); ok {
+					res = r
+				}
+			case "error":
+				streamErrMsg = fmt.Sprint(ev["error"])
 			}
-			ver := "HTML"
-			if m["verification"] == "json_api" {
-				ver = "API"
-			}
-			fmt.Fprintf(a.Out, "  %-22s %-13s %-8s %s\n",
-				truncateStr(fmt.Sprint(m["site"]), 21),
-				truncateStr(fmt.Sprint(m["category"]), 12),
-				ver,
-				fmt.Sprint(m["url"]))
+		})
+		sp.Stop()
+
+		if streamErrMsg != "" {
+			return fmt.Errorf("username scan failed: %s", streamErrMsg)
 		}
-		fmt.Fprintln(a.Out)
+		if sErr != nil && status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+			return sErr
+		}
 	}
+
+	// Fallback to standard JSON endpoint (for --json mode or older backends without /stream).
+	if res == nil {
+		sp := startSpinner(a.Err, st, "Scanning platforms")
+		resp, status, err := c.postJSON(ctx, "/api/osint/username-hunt", payload)
+		sp.Stop()
+		if err != nil {
+			return err
+		}
+		if status != http.StatusOK {
+			return fmt.Errorf("username scan failed (HTTP %d): %v", status, resp["error"])
+		}
+		if asJSON {
+			return a.printJSONOut(resp["result"])
+		}
+		res, _ = resp["result"].(map[string]any)
+		if streamedHits == 0 {
+			found, _ := res["found_profiles"].([]any)
+			for _, item := range found {
+				if m, ok := item.(map[string]any); ok {
+					printUsernameHitLine(a.Out, st, m)
+				}
+			}
+		}
+	}
+
+	// Summary footer
+	fmt.Fprintf(a.Out, "\n  %s\n", st.gray(strings.Repeat("─", 74)))
+	fmt.Fprintf(a.Out, "  %s  %s / %v sites  %s  %s\n",
+		st.boldCyan("SUMMARY"),
+		st.boldGreen(fmt.Sprintf("%v found", res["total_found"])),
+		res["total_checked"],
+		st.gray(fmt.Sprintf("(high-confidence: %v)", res["high_confidence_found"])),
+		st.gray(fmt.Sprintf("in %vs", res["elapsed_seconds"])),
+	)
 
 	if piv, ok := res["pivots"].(map[string]any); ok {
-		printStringList(a.Out, "  Mined Emails", piv["emails"])
-		printStringList(a.Out, "  Locations   ", piv["locations"])
-		printStringList(a.Out, "  Websites    ", piv["websites"])
+		printStyledList(a.Out, st, "Mined Emails", piv["emails"], st.boldYellow)
+		printStyledList(a.Out, st, "Locations   ", piv["locations"], st.white)
+		printStyledList(a.Out, st, "Websites    ", piv["websites"], st.cyan)
+		printStyledList(a.Out, st, "Handles     ", piv["handles"], st.magenta)
 	}
 
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=username&target=%s", baseURL, url.QueryEscape(username))
-	fmt.Fprintf(a.Out, "\n  Tree Graph : %s\n\n", graphURL)
+	fmt.Fprintf(a.Out, "  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email string, openGraph, asJSON bool) error {
+func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email string, openGraph, asJSON bool, st ansiStyle) error {
+	var sp *liveSpinner
+	if !asJSON {
+		sp = startSpinner(a.Err, st, "Running DNS, PGP, breach & stealer intelligence")
+	}
 	resp, status, err := c.postJSON(ctx, "/api/osint/email-intel", map[string]any{"email": email})
+	if sp != nil {
+		sp.Stop()
+	}
 	if err != nil {
 		return err
 	}
@@ -510,19 +645,30 @@ func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email str
 	dns, _ := res["dns_security"].(map[string]any)
 	breaches, _ := res["breaches"].(map[string]any)
 	hr, _ := res["hudsonrock"].(map[string]any)
-	fmt.Fprintf(a.Out, "  Risk       : %v (%v/100)\n", res["risk_level"], res["risk_score"])
-	fmt.Fprintf(a.Out, "  Provider   : %v | SPF: %v | DMARC: %v\n", dns["mail_provider"], dns["has_spf"], dns["dmarc_policy"])
-	fmt.Fprintf(a.Out, "  Breaches   : %v | Info-Stealers: %v\n", breaches["breach_count"], hr["stealers_count"])
+
+	fmt.Fprintf(a.Out, "  %s Risk       : %s (%v/100)\n", st.boldCyan("[*]"), st.sevBadge(fmt.Sprint(res["risk_level"])), res["risk_score"])
+	fmt.Fprintf(a.Out, "  %s Mail Stack : %s  %s SPF=%v  DMARC=%v\n",
+		st.boldGreen("[+]"), st.white(fmt.Sprint(dns["mail_provider"])), st.gray("·"), dns["has_spf"], dns["dmarc_policy"])
+	fmt.Fprintf(a.Out, "  %s Exposure   : Breaches=%v  Info-Stealers=%v\n",
+		st.boldYellow("[!]"), breaches["breach_count"], hr["stealers_count"])
+
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=email&target=%s", baseURL, url.QueryEscape(email))
-	fmt.Fprintf(a.Out, "\n  Tree Graph : %s\n\n", graphURL)
+	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target string, openGraph, asJSON bool) error {
+func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target string, openGraph, asJSON bool, st ansiStyle) error {
+	var sp *liveSpinner
+	if !asJSON {
+		sp = startSpinner(a.Err, st, "Enumerating DNS, subdomains, TLS, ports & CVEs")
+	}
 	resp, status, err := c.postJSON(ctx, "/api/osint/domain-recon", map[string]any{"target": target})
+	if sp != nil {
+		sp.Stop()
+	}
 	if err != nil {
 		return err
 	}
@@ -534,22 +680,41 @@ func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target s
 	}
 	res, _ := resp["result"].(map[string]any)
 	sum, _ := res["summary"].(map[string]any)
-	fmt.Fprintf(a.Out, "  Elapsed    : %vs | HTTP Grade: %v | DNSSEC: %v\n", res["elapsed_seconds"], sum["http_security_grade"], sum["dnssec"])
-	printStringList(a.Out, "  IPs        ", sum["resolved_ips"])
-	printStringList(a.Out, "  Open Ports ", sum["open_ports"])
-	printStringList(a.Out, "  CVEs       ", sum["cves"])
-	printStringList(a.Out, "  Tech Stack ", sum["technologies"])
-	fmt.Fprintf(a.Out, "  Subdomains : %v | Live Web Assets: %v\n", sum["subdomains_count"], sum["live_hosts_count"])
+
+	fmt.Fprintf(a.Out, "  %s Posture    : HTTP Grade %s  %s  DNSSEC=%v  %s\n",
+		st.boldCyan("[*]"),
+		st.boldGreen(fmt.Sprint(sum["http_security_grade"])),
+		st.gray("·"),
+		sum["dnssec"],
+		st.gray(fmt.Sprintf("(%vs)", res["elapsed_seconds"])),
+	)
+	printStyledList(a.Out, st, "Resolved IPs", sum["resolved_ips"], st.white)
+	printStyledList(a.Out, st, "Open Ports  ", sum["open_ports"], st.boldYellow)
+	printStyledList(a.Out, st, "CVEs        ", sum["cves"], st.boldRed)
+	printStyledList(a.Out, st, "Tech Stack  ", sum["technologies"], st.cyan)
+	fmt.Fprintf(a.Out, "  %s Footprint  : %s subdomains · %s live web assets\n",
+		st.boldGreen("[+]"),
+		st.white(fmt.Sprint(sum["subdomains_count"])),
+		st.white(fmt.Sprint(sum["live_hosts_count"])),
+	)
+
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=domain&target=%s", baseURL, url.QueryEscape(target))
-	fmt.Fprintf(a.Out, "\n  Tree Graph : %s\n\n", graphURL)
+	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string, openGraph, asJSON bool) error {
+func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string, openGraph, asJSON bool, st ansiStyle) error {
+	var sp *liveSpinner
+	if !asJSON {
+		sp = startSpinner(a.Err, st, "Enriching IOC across CTI feeds, NVD, KEV & EPSS")
+	}
 	resp, status, err := c.postJSON(ctx, "/api/threat-intel/lookup", map[string]any{"ioc": ioc})
+	if sp != nil {
+		sp.Stop()
+	}
 	if err != nil {
 		return err
 	}
@@ -560,29 +725,38 @@ func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string,
 		return a.printJSONOut(resp)
 	}
 	ts, _ := resp["threat_score"].(map[string]any)
-	fmt.Fprintf(a.Out, "  IOC Type   : %v\n", resp["ioc_type"])
-	fmt.Fprintf(a.Out, "  Threat     : %v (%v/100)\n", strings.ToUpper(fmt.Sprint(ts["severity"])), ts["score"])
+	fmt.Fprintf(a.Out, "  %s IOC Type   : %s\n", st.boldCyan("[*]"), st.white(strings.ToUpper(fmt.Sprint(resp["ioc_type"]))))
+	fmt.Fprintf(a.Out, "  %s Threat     : %s (%v/100)\n", st.boldYellow("[!]"), st.sevBadge(fmt.Sprint(ts["severity"])), ts["score"])
 	if srcs, ok := resp["sources"].(map[string]any); ok {
 		if kev, ok := srcs["cisa_kev"].(map[string]any); ok && kev["in_kev"] == true {
-			fmt.Fprintf(a.Out, "  CISA KEV   : ACTIVELY EXPLOITED (%v %v)\n", kev["vendor"], kev["product"])
+			fmt.Fprintf(a.Out, "  %s CISA KEV   : %s (%v %v)\n",
+				st.boldRed("[!]"), st.critBadge("ACTIVELY EXPLOITED"), kev["vendor"], kev["product"])
 		}
 		if epss, ok := srcs["epss"].(map[string]any); ok && epss["found"] == true {
-			fmt.Fprintf(a.Out, "  FIRST EPSS : %v%% probability (percentile %v%%)\n", epss["probability_percent"], epss["percentile"])
+			fmt.Fprintf(a.Out, "  %s FIRST EPSS : %s probability (percentile %v%%)\n",
+				st.boldYellow("[+]"), st.boldYellow(fmt.Sprintf("%v%%", epss["probability_percent"])), epss["percentile"])
 		}
 	}
 	graphURL := fmt.Sprintf("%s/node-visualization?seed=%s", baseURL, url.QueryEscape(ioc))
-	fmt.Fprintf(a.Out, "\n  Tree Graph : %s\n\n", graphURL)
+	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target, hint string, openGraph, asJSON bool) error {
+func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target, hint string, openGraph, asJSON bool, st ansiStyle) error {
+	var sp *liveSpinner
+	if !asJSON {
+		sp = startSpinner(a.Err, st, "Correlating target across recon engines & AI analyst")
+	}
 	resp, status, err := c.postJSON(ctx, "/api/profiler/run", map[string]any{
 		"target":         target,
 		"secondary_hint": hint,
 	})
+	if sp != nil {
+		sp.Stop()
+	}
 	if err != nil {
 		return err
 	}
@@ -599,17 +773,18 @@ func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target,
 	ent, _ := corr["entities"].(map[string]any)
 	graph, _ := prof["graph"].(map[string]any)
 
-	fmt.Fprintf(a.Out, "  Profile ID : %s (%vs)\n", pid, prof["elapsed_seconds"])
-	fmt.Fprintf(a.Out, "  Risk Score : %v (%v/100)\n", corr["risk_level"], corr["risk_score"])
-	fmt.Fprintf(a.Out, "  Graph      : %v nodes, %v edges | Accounts: %v\n", graph["node_count"], graph["edge_count"], ent["accounts_total"])
-	printStringList(a.Out, "  Emails     ", ent["emails"])
-	printStringList(a.Out, "  Domains    ", ent["domains"])
-	printStringList(a.Out, "  IPs        ", ent["ips"])
-	printStringList(a.Out, "  Open Ports ", ent["open_ports"])
-	printStringList(a.Out, "  CVEs       ", ent["cves"])
+	fmt.Fprintf(a.Out, "  %s Profile ID : %s %s\n", st.boldCyan("[*]"), st.white(pid), st.gray(fmt.Sprintf("(%vs)", prof["elapsed_seconds"])))
+	fmt.Fprintf(a.Out, "  %s Risk Score : %s (%v/100)\n", st.boldYellow("[!]"), st.sevBadge(fmt.Sprint(corr["risk_level"])), corr["risk_score"])
+	fmt.Fprintf(a.Out, "  %s Entity Map : %v nodes, %v edges · %v accounts\n", st.boldGreen("[+]"), graph["node_count"], graph["edge_count"], ent["accounts_total"])
+	printStyledList(a.Out, st, "Emails     ", ent["emails"], st.boldYellow)
+	printStyledList(a.Out, st, "Domains    ", ent["domains"], st.cyan)
+	printStyledList(a.Out, st, "IPs        ", ent["ips"], st.white)
+	printStyledList(a.Out, st, "Open Ports ", ent["open_ports"], st.boldYellow)
+	printStyledList(a.Out, st, "CVEs       ", ent["cves"], st.boldRed)
 
 	if brief, ok := prof["ai_assessment"].(string); ok && strings.TrimSpace(brief) != "" {
-		fmt.Fprintf(a.Out, "\n  AI Brief (%v):\n  %s\n", prof["ai_model_used"], strings.TrimSpace(brief))
+		fmt.Fprintf(a.Out, "\n  %s %s\n", st.boldMagenta("AI Brief"), st.gray(fmt.Sprintf("(%v):", prof["ai_model_used"])))
+		fmt.Fprintf(a.Out, "  %s\n", strings.TrimSpace(brief))
 	}
 
 	profileURL := fmt.Sprintf("%s/profiler?id=%s", baseURL, url.QueryEscape(pid))
@@ -622,9 +797,9 @@ func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target,
 		}
 	}
 
-	fmt.Fprintf(a.Out, "\n  Profile UI : %s\n", profileURL)
+	fmt.Fprintf(a.Out, "\n  %s  %s\n", st.boldCyan("Profile UI :"), st.underline(st.cyan(profileURL)))
 	if openURL != profileURL {
-		fmt.Fprintf(a.Out, "  Tree Graph : %s\n", openURL)
+		fmt.Fprintf(a.Out, "  %s  %s\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(openURL)))
 	}
 	fmt.Fprintln(a.Out)
 	if openGraph && a.OpenFunc != nil {
@@ -643,7 +818,7 @@ func truncateStr(s string, max int) string {
 	return s[:max-3] + "..."
 }
 
-func printStringList(out io.Writer, label string, raw any) {
+func printStyledList(out io.Writer, st ansiStyle, label string, raw any, valColor func(string) string) {
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
 		return
@@ -654,11 +829,11 @@ func printStringList(out io.Writer, label string, raw any) {
 	}
 	parts := make([]string, 0, limit)
 	for i := 0; i < limit; i++ {
-		parts = append(parts, fmt.Sprint(items[i]))
+		parts = append(parts, valColor(fmt.Sprint(items[i])))
 	}
 	suffix := ""
 	if len(items) > limit {
-		suffix = fmt.Sprintf(" (+%d more)", len(items)-limit)
+		suffix = st.gray(fmt.Sprintf(" (+%d more)", len(items)-limit))
 	}
-	fmt.Fprintf(out, "%s : %s%s\n", label, strings.Join(parts, ", "), suffix)
+	fmt.Fprintf(out, "  %s %s : %s%s\n", st.boldGreen("[+]"), st.gray(label), strings.Join(parts, st.gray(", ")), suffix)
 }
