@@ -11,7 +11,12 @@ from pathlib import Path
 from flask import Flask, request, jsonify, make_response, Response, stream_with_context
 from flask_cors import CORS
 from db import get_mongo_client
-from storage_utils import safe_write_json, sanitize_filename_part
+from storage_utils import (
+    FALLBACK_RESULTS_DIR,
+    iter_results_dirs,
+    safe_write_json,
+    sanitize_filename_part,
+)
 
 # -----------------------------
 # OSINT Collectors
@@ -1840,8 +1845,17 @@ def cti_ioc_report_pdf():
 def data_stats():
     """Return document counts across all data stores for the data-management UI."""
     try:
-        stats = {"osint": {}, "correlations": 0, "files": 0,
-                 "threat_intel": 0, "investigations": 0, "cve_lookups": 0}
+        stats = {
+            "osint": {},
+            "correlations": 0,
+            "cleaned_data": 0,
+            "unified_profiles": 0,
+            "graph_cases": 0,
+            "files": 0,
+            "threat_intel": 0,
+            "investigations": 0,
+            "cve_lookups": 0,
+        }
 
         for name, coll in collections.items():
             stats["osint"][name] = coll.estimated_document_count()
@@ -1849,12 +1863,22 @@ def data_stats():
         try:
             corr_db = client.get_database("data_correlation")
             stats["correlations"] = corr_db.get_collection("correlations").estimated_document_count()
+            stats["cleaned_data"] = corr_db.get_collection("cleaned_data").estimated_document_count()
         except Exception:
             pass
 
         try:
-            if OSINT_RESULTS_DIR.exists():
-                stats["files"] = len(list(OSINT_RESULTS_DIR.glob("*.json")))
+            stats["unified_profiles"] = data_db["unified_profiles"].estimated_document_count()
+            stats["graph_cases"] = data_db["graph_cases"].estimated_document_count()
+        except Exception:
+            pass
+
+        try:
+            file_count = 0
+            for rdir in iter_results_dirs(OSINT_RESULTS_DIR):
+                if rdir.exists():
+                    file_count += len(list(rdir.glob("*.json")))
+            stats["files"] = file_count
         except Exception:
             pass
 
@@ -1863,19 +1887,23 @@ def data_stats():
         stats["cve_lookups"] = cve_collection.estimated_document_count()
 
         return jsonify(stats), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        logging.exception("Failed to collect data stats")
+        return jsonify({"error": "Failed to compute storage statistics"}), 500
 
 
 @app.route("/api/cleanup", methods=["POST"])
 @require_auth
 def api_cleanup():
-    """Clean collected data. Supports both OSINT and CTI data.
+    """Clean collected data. Supports selective OSINT collections, profiles, cases, files, and CTI.
 
     Expected JSON body:
     {
-        "collections": true|false,
+        "collections": true|false|["GitHub", "Domain Recon"],
         "correlations": true|false,
+        "cleaned_data": true|false,
+        "unified_profiles": true|false,
+        "graph_cases": true|false,
         "files": true|false,
         "threat_intel": true|false,
         "investigations": true|false,
@@ -1887,21 +1915,56 @@ def api_cleanup():
     }
     """
     try:
-        payload = request.get_json() or {}
-        clear_collections = bool(payload.get("collections"))
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid JSON request body"}), 400
+
+        raw_collections = payload.get("collections")
+        if isinstance(raw_collections, list):
+            selected_collection_names = [
+                name for name in raw_collections
+                if isinstance(name, str) and name in collections
+            ]
+            clear_collections = len(selected_collection_names) > 0
+        else:
+            clear_collections = bool(raw_collections)
+            selected_collection_names = list(collections.keys()) if clear_collections else []
+
         clear_correlations = bool(payload.get("correlations"))
+        clear_cleaned = bool(payload.get("cleaned_data"))
+        clear_profiles = bool(payload.get("unified_profiles"))
+        clear_cases = bool(payload.get("graph_cases"))
         clear_files = bool(payload.get("files"))
         clear_ti = bool(payload.get("threat_intel"))
         clear_inv = bool(payload.get("investigations"))
         clear_cve = bool(payload.get("cve_lookups"))
-        identifier = sanitize_identifier(payload.get("identifier") or "")
+
+        raw_ident = payload.get("identifier") or ""
+        identifier = sanitize_identifier(raw_ident) if isinstance(raw_ident, str) else ""
+        file_ident = sanitize_filename_part(raw_ident, fallback="") if isinstance(raw_ident, str) and raw_ident.strip() else ""
+
         investigation_ids = payload.get("investigation_ids") or []
         ioc_values = payload.get("ioc_values") or []
+        if not isinstance(investigation_ids, list) or not all(isinstance(i, str) for i in investigation_ids):
+            return jsonify({"error": "'investigation_ids' must be a list of strings"}), 400
+        if not isinstance(ioc_values, list) or not all(isinstance(i, str) for i in ioc_values):
+            return jsonify({"error": "'ioc_values' must be a list of strings"}), 400
 
-        any_selected = (clear_collections or clear_correlations or clear_files
-                        or clear_ti or clear_inv or clear_cve)
-        has_scope = (identifier or investigation_ids or ioc_values
-                     or payload.get("confirm_all"))
+        from bson import ObjectId as _ObjId
+        if investigation_ids:
+            invalid_ids = [i for i in investigation_ids if not _ObjId.is_valid(i)]
+            if invalid_ids:
+                return jsonify({"error": f"Invalid investigation_id(s): {', '.join(invalid_ids[:5])}"}), 400
+
+        any_selected = (
+            clear_collections or clear_correlations or clear_cleaned
+            or clear_profiles or clear_cases or clear_files
+            or clear_ti or clear_inv or clear_cve
+        )
+        has_scope = (
+            identifier or investigation_ids or ioc_values
+            or payload.get("confirm_all")
+        )
 
         if not any_selected:
             return jsonify({"error": "Select at least one data type to clean."}), 400
@@ -1909,11 +1972,21 @@ def api_cleanup():
         if not has_scope:
             return jsonify({"error": "Provide a scope (identifier, investigation IDs, IOC values) or use confirm_all for global cleanup."}), 400
 
-        result = {"collections": {}, "correlations": 0, "files_removed": 0,
-                  "threat_intel": 0, "investigations": 0, "cve_lookups": 0}
+        result = {
+            "collections": {},
+            "correlations": 0,
+            "cleaned_data": 0,
+            "unified_profiles": 0,
+            "graph_cases": 0,
+            "files_removed": 0,
+            "threat_intel": 0,
+            "investigations": 0,
+            "cve_lookups": 0,
+        }
 
         if clear_collections:
-            for name, coll in collections.items():
+            for name in selected_collection_names:
+                coll = collections[name]
                 try:
                     if identifier:
                         res = coll.delete_many({"identifier": identifier})
@@ -1921,7 +1994,7 @@ def api_cleanup():
                         res = coll.delete_many({})
                     result["collections"][name] = res.deleted_count
                 except Exception as e:
-                    result["collections"][name] = f"error: {e}"
+                    result["collections"][name] = f"error: {type(e).__name__}"
 
         if clear_correlations:
             try:
@@ -1933,57 +2006,122 @@ def api_cleanup():
                     res = corr_coll.delete_many({})
                 result["correlations"] = res.deleted_count
             except Exception as e:
-                result["correlations"] = f"error: {e}"
+                result["correlations"] = f"error: {type(e).__name__}"
+
+        if clear_cleaned:
+            try:
+                corr_db = client.get_database("data_correlation")
+                cleaned_coll = corr_db.get_collection("cleaned_data")
+                if identifier:
+                    res = cleaned_coll.delete_many({"identifier": identifier})
+                else:
+                    res = cleaned_coll.delete_many({})
+                result["cleaned_data"] = res.deleted_count
+            except Exception as e:
+                result["cleaned_data"] = f"error: {type(e).__name__}"
+
+        if clear_profiles:
+            try:
+                prof_coll = data_db["unified_profiles"]
+                if identifier:
+                    res = prof_coll.delete_many({"target": identifier})
+                else:
+                    res = prof_coll.delete_many({})
+                result["unified_profiles"] = res.deleted_count
+            except Exception as e:
+                result["unified_profiles"] = f"error: {type(e).__name__}"
+
+        if clear_cases:
+            try:
+                cases_coll = data_db["graph_cases"]
+                if identifier:
+                    res = cases_coll.delete_many({"target": identifier})
+                else:
+                    res = cases_coll.delete_many({})
+                result["graph_cases"] = res.deleted_count
+            except Exception as e:
+                result["graph_cases"] = f"error: {type(e).__name__}"
 
         if clear_files:
             try:
                 count = 0
-                if OSINT_RESULTS_DIR.exists():
-                    pattern = f"{identifier}_*.json" if identifier else "*.json"
-                    for f in OSINT_RESULTS_DIR.glob(pattern):
-                        try:
-                            f.unlink()
-                            count += 1
-                        except Exception:
-                            continue
+                if identifier or file_ident:
+                    patterns = set()
+                    if identifier:
+                        patterns.add(f"{identifier}_*.json")
+                        patterns.add(f"snapchat_{identifier}_*.json")
+                    if file_ident:
+                        patterns.add(f"{file_ident}_*.json")
+                        patterns.add(f"snapchat_{file_ident}_*.json")
+                else:
+                    patterns = {"*.json"}
+
+                seen_files: set[str] = set()
+                for rdir in iter_results_dirs(OSINT_RESULTS_DIR):
+                    if not rdir.exists():
+                        continue
+                    for pat in patterns:
+                        for f in rdir.glob(pat):
+                            key = str(f)
+                            if key in seen_files:
+                                continue
+                            seen_files.add(key)
+                            try:
+                                f.unlink()
+                                count += 1
+                            except Exception:
+                                continue
                 result["files_removed"] = count
             except Exception as e:
-                result["files_removed"] = f"error: {e}"
+                result["files_removed"] = f"error: {type(e).__name__}"
 
         if clear_ti:
             try:
+                affected_inv_ids: set[str] = set()
                 if ioc_values:
+                    for doc in ti_collection.find({"ioc": {"$in": ioc_values}}, {"investigation_id": 1}):
+                        if doc.get("investigation_id"):
+                            affected_inv_ids.add(str(doc["investigation_id"]))
                     res = ti_collection.delete_many({"ioc": {"$in": ioc_values}})
                 elif investigation_ids:
                     res = ti_collection.delete_many({"investigation_id": {"$in": investigation_ids}})
                 else:
                     res = ti_collection.delete_many({})
                 result["threat_intel"] = res.deleted_count
+
+                # Keep investigation ioc_count accurate after individual IOC deletions
+                for inv_id in affected_inv_ids:
+                    if _ObjId.is_valid(inv_id):
+                        remaining = ti_collection.count_documents({"investigation_id": inv_id})
+                        inv_collection.update_one(
+                            {"_id": _ObjId(inv_id)},
+                            {"$set": {"ioc_count": remaining}},
+                        )
             except Exception as e:
-                result["threat_intel"] = f"error: {e}"
+                result["threat_intel"] = f"error: {type(e).__name__}"
 
         if clear_inv:
             try:
                 if investigation_ids:
-                    from bson import ObjectId as _ObjId
                     obj_ids = [_ObjId(i) for i in investigation_ids]
                     res = inv_collection.delete_many({"_id": {"$in": obj_ids}})
                 else:
                     res = inv_collection.delete_many({})
                 result["investigations"] = res.deleted_count
             except Exception as e:
-                result["investigations"] = f"error: {e}"
+                result["investigations"] = f"error: {type(e).__name__}"
 
         if clear_cve:
             try:
                 res = cve_collection.delete_many({})
                 result["cve_lookups"] = res.deleted_count
             except Exception as e:
-                result["cve_lookups"] = f"error: {e}"
+                result["cve_lookups"] = f"error: {type(e).__name__}"
 
         return jsonify({"status": "success", "details": result}), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        logging.exception("Cleanup operation failed")
+        return jsonify({"error": "Cleanup operation failed"}), 500
 
 
 # -----------------------------

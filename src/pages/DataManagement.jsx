@@ -97,6 +97,9 @@ const DataManagement = () => {
         const colTotal = Object.values(d.collections || {}).reduce((a, b) => a + (typeof b === "number" ? b : 0), 0);
         if (colTotal) parts.push(`${colTotal} OSINT records`);
         if (d.correlations) parts.push(`${d.correlations} correlations`);
+        if (d.cleaned_data) parts.push(`${d.cleaned_data} cleaned records`);
+        if (d.unified_profiles) parts.push(`${d.unified_profiles} unified profiles`);
+        if (d.graph_cases) parts.push(`${d.graph_cases} graph cases`);
         if (d.files_removed) parts.push(`${d.files_removed} files`);
         if (d.threat_intel) parts.push(`${d.threat_intel} IOC lookups`);
         if (d.investigations) parts.push(`${d.investigations} investigations`);
@@ -133,6 +136,9 @@ const DataManagement = () => {
   const totalAll =
     totalOsint +
     (stats?.correlations || 0) +
+    (stats?.cleaned_data || 0) +
+    (stats?.unified_profiles || 0) +
+    (stats?.graph_cases || 0) +
     (stats?.files || 0) +
     (stats?.threat_intel || 0) +
     (stats?.investigations || 0) +
@@ -141,10 +147,13 @@ const DataManagement = () => {
   const handleDeleteSelectedOsint = () => {
     const names = Object.keys(selectedOsint).filter((k) => selectedOsint[k]);
     if (!names.length) return flash("Select at least one data category.", "error");
-    const hasSource = names.some((k) => !k.startsWith("_"));
+    const selectedSources = names.filter((k) => !k.startsWith("_"));
     const payload = {
-      collections: hasSource,
+      collections: selectedSources.length ? selectedSources : false,
       correlations: !!selectedOsint._correlations,
+      cleaned_data: !!selectedOsint._cleaned,
+      unified_profiles: !!selectedOsint._profiles,
+      graph_cases: !!selectedOsint._cases,
       files: !!selectedOsint._files,
       identifier: selectedIdentifier || "",
       confirm_all: !selectedIdentifier,
@@ -154,7 +163,17 @@ const DataManagement = () => {
 
   const handleDeleteProfile = () => {
     if (!selectedIdentifier) return flash("Select a profile first.", "error");
-    openConfirm(() => runCleanup({ collections: true, correlations: true, files: true, identifier: selectedIdentifier }));
+    openConfirm(() =>
+      runCleanup({
+        collections: true,
+        correlations: true,
+        cleaned_data: true,
+        unified_profiles: true,
+        graph_cases: true,
+        files: true,
+        identifier: selectedIdentifier,
+      })
+    );
   };
 
   const handleDeleteSelectedInvs = () => {
@@ -174,6 +193,9 @@ const DataManagement = () => {
       runCleanup({
         collections: true,
         correlations: true,
+        cleaned_data: true,
+        unified_profiles: true,
+        graph_cases: true,
         files: true,
         threat_intel: true,
         investigations: true,
@@ -303,6 +325,24 @@ const DataManagement = () => {
                   onChange={(e) => setSelectedOsint((p) => ({ ...p, _correlations: e.target.checked }))}
                   label="Correlation Results"
                   count={stats?.correlations ?? "—"}
+                />
+                <CheckboxRow
+                  checked={!!selectedOsint._cleaned}
+                  onChange={(e) => setSelectedOsint((p) => ({ ...p, _cleaned: e.target.checked }))}
+                  label="Deep-Clean Cache"
+                  count={stats?.cleaned_data ?? "—"}
+                />
+                <CheckboxRow
+                  checked={!!selectedOsint._profiles}
+                  onChange={(e) => setSelectedOsint((p) => ({ ...p, _profiles: e.target.checked }))}
+                  label="Unified Profiles"
+                  count={stats?.unified_profiles ?? "—"}
+                />
+                <CheckboxRow
+                  checked={!!selectedOsint._cases}
+                  onChange={(e) => setSelectedOsint((p) => ({ ...p, _cases: e.target.checked }))}
+                  label="Saved Graph Cases"
+                  count={stats?.graph_cases ?? savedCases.length}
                 />
                 <CheckboxRow
                   checked={!!selectedOsint._files}
