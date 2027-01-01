@@ -10,7 +10,9 @@ import asyncio
 import html as html_lib
 import json
 import logging
+import os
 import re
+import socket
 import time
 from collections import Counter
 from pathlib import Path
@@ -32,8 +34,15 @@ META_TAG_RE = re.compile(r"<meta\s+([^>]+)>", re.IGNORECASE)
 ATTR_RE = re.compile(r'([a-zA-Z0-9:_-]+)\s*=\s*["\']([^"\']*)["\']')
 
 MAX_BODY_BYTES = 128 * 1024
-DEFAULT_CONCURRENCY = 55
-DEFAULT_TIMEOUT = 7.0
+DEFAULT_CONCURRENCY = 30
+DEFAULT_TIMEOUT = 10.0
+
+
+def _connector_family() -> int:
+    """Default to IPv4 inside Docker bridges where IPv6 egress stalls AAAA lookups."""
+    if (os.environ.get("SHADOWHORN_IPV6") or "").strip().lower() in ("1", "true", "yes"):
+        return 0
+    return socket.AF_INET
 
 # Generic soft-404 login/error redirect paths that indicate a missing account.
 SOFT_404_REDIRECT_MARKERS = ("/login", "/signin", "/sign_in", "/404", "/not-found", "/error")
@@ -386,8 +395,16 @@ async def hunt_username_async(
 
     started = time.perf_counter()
     semaphore = asyncio.Semaphore(max(1, min(concurrency, 60)))
-    connector = aiohttp.TCPConnector(limit=max(10, concurrency), ttl_dns_cache=300)
-    client_timeout = aiohttp.ClientTimeout(total=timeout, connect=4.0, sock_read=timeout)
+    connector = aiohttp.TCPConnector(
+        limit=max(10, concurrency),
+        ttl_dns_cache=300,
+        family=_connector_family(),
+    )
+    client_timeout = aiohttp.ClientTimeout(
+        total=timeout,
+        sock_connect=min(timeout, 6.0),
+        sock_read=timeout,
+    )
 
     async with aiohttp.ClientSession(connector=connector, timeout=client_timeout) as session:
         tasks = [_check_single_site(session, semaphore, site, clean_user) for site in catalog]
@@ -450,7 +467,10 @@ async def hunt_username_async(
     if any(p.get("site") == "GitHub" for p in found_profiles):
         try:
             ev_url = f"https://api.github.com/users/{quote(clean_user, safe='-_.')}/events/public?per_page=15"
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3.5)) as ev_sess:
+            async with aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(family=_connector_family()),
+                timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=4.0),
+            ) as ev_sess:
                 async with ev_sess.get(
                     ev_url,
                     headers={"User-Agent": "ShadowHorn-OSINT/1.2", "Accept": "application/vnd.github+json"},

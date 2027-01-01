@@ -16,6 +16,7 @@ import asyncio
 import html
 import ipaddress
 import logging
+import os
 import re
 import socket
 import ssl
@@ -771,7 +772,7 @@ async def _probe_single_web_host(
                     headers=headers,
                     allow_redirects=True,
                     ssl=False,
-                    timeout=aiohttp.ClientTimeout(total=4.0, connect=2.2),
+                    timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=4.0),
                 ) as resp:
                     raw_bytes = await resp.content.read(MAX_BODY_BYTES)
                     body = raw_bytes.decode("utf-8", errors="ignore")
@@ -863,7 +864,7 @@ async def probe_web_disclosures(session: aiohttp.ClientSession, target: str) -> 
                     f"{scheme}://{target}{path}",
                     headers=headers,
                     allow_redirects=True,
-                    timeout=aiohttp.ClientTimeout(total=4, connect=2),
+                    timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=4.0),
                 ) as resp:
                     if resp.status == 200:
                         ct = (resp.headers.get("Content-Type") or "").lower()
@@ -912,8 +913,10 @@ async def recon_target_async(target: str, timeout: float = 18.0) -> dict[str, An
     clean_target, target_type = normalize_target(target)
     started = time.perf_counter()
 
-    client_timeout = aiohttp.ClientTimeout(total=timeout, connect=5.0)
-    async with aiohttp.ClientSession(timeout=client_timeout) as session:
+    family = 0 if (os.environ.get("SHADOWHORN_IPV6") or "").strip().lower() in ("1", "true", "yes") else socket.AF_INET
+    connector = aiohttp.TCPConnector(limit=30, ttl_dns_cache=300, family=family)
+    client_timeout = aiohttp.ClientTimeout(total=timeout, sock_connect=min(timeout, 7.0), sock_read=timeout)
+    async with aiohttp.ClientSession(connector=connector, timeout=client_timeout) as session:
         urlscan_info: dict[str, Any] = {"subdomains": [], "ips": [], "endpoints": []}
         if target_type == "domain":
             dns_info, ct_info, urlscan_info, rdap_info, tls_info, http_info, disclosures, wayback_info = await asyncio.gather(

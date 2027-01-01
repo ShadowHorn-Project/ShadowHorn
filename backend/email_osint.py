@@ -15,7 +15,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import re
+import socket
 import time
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote
@@ -440,8 +442,10 @@ async def analyze_email_async(
     domain_info = classify_domain(domain)
 
     started = time.perf_counter()
-    client_timeout = aiohttp.ClientTimeout(total=timeout, connect=5.0)
-    async with aiohttp.ClientSession(timeout=client_timeout) as session:
+    family = 0 if (os.environ.get("SHADOWHORN_IPV6") or "").strip().lower() in ("1", "true", "yes") else socket.AF_INET
+    connector = aiohttp.TCPConnector(limit=20, ttl_dns_cache=300, family=family)
+    client_timeout = aiohttp.ClientTimeout(total=timeout, sock_connect=min(timeout, 7.0), sock_read=timeout)
+    async with aiohttp.ClientSession(connector=connector, timeout=client_timeout) as session:
         dns_info, gravatar, pgp, breaches, gh, hudson = await asyncio.gather(
             probe_dns_security(session, domain),
             probe_gravatar(session, clean_email),
