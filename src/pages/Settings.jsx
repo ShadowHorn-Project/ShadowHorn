@@ -53,6 +53,7 @@ const CTI_KEYS = [
   { key: "shodan", label: "Shodan", hint: "Adds reverse hostnames, orgs, banners & vulns to Graph (InternetDB works keyless)", url: "https://account.shodan.io/register" },
   { key: "abuseIPDB", label: "AbuseIPDB", hint: "Adds ISP, Tor detection & abuse confidence to Graph pivots (1,000/day free)", url: "https://www.abuseipdb.com/pricing" },
   { key: "alienVaultOTX", label: "AlienVault OTX", hint: "Adds OTX threat pulses directly onto Entity Graph nodes (unlimited free)", url: "https://otx.alienvault.com/api" },
+  { key: "abuseCH", label: "abuse.ch Auth-Key", hint: "Unlocks ThreatFox, URLhaus, and MalwareBazaar malware/C2 feeds (free key)", url: "https://auth.abuse.ch/" },
 ];
 
 const Settings = () => {
@@ -72,6 +73,7 @@ const Settings = () => {
     shodan: "",
     abuseIPDB: "",
     alienVaultOTX: "",
+    abuseCH: "",
   });
 
   const [isLocked, setIsLocked] = useState(true);

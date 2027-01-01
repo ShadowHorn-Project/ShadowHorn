@@ -67,7 +67,13 @@ function detectIOCType(value) {
   if (/^CVE-\d{4}-\d{4,}$/i.test(value)) return "cve";
   if (/^https?:\/\//i.test(value)) return "url";
   if (/^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(value)) return "ip";
-  if (/^[0-9a-fA-F:]+$/.test(value) && value.includes(":")) return "ip";
+  if (
+    /^[0-9a-fA-F:]+$/.test(value) &&
+    value.split(":").length >= 3 &&
+    value.split(":").length <= 8 &&
+    value.split("::").length <= 2 &&
+    value.split(":").every((g) => g.length <= 4)
+  ) return "ip";
   if (/^[0-9a-fA-F]{32}$/.test(value) || /^[0-9a-fA-F]{40}$/.test(value) || /^[0-9a-fA-F]{64}$/.test(value)) return "hash";
   if (/^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(value)) return "domain";
   return "unknown";
@@ -305,6 +311,7 @@ const HistoryTable = ({ history, onSelect, isDark }) => {
 const CVESearch = ({ isDark }) => {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState(null);
+  const [cveError, setCveError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const borderCls = isDark ? "border-[#20222b]" : "border-zinc-200";
@@ -320,18 +327,30 @@ const CVESearch = ({ isDark }) => {
   const handleSearch = async () => {
     if (!query.trim()) return;
     setLoading(true);
+    setCveError("");
     try {
       if (/^CVE-\d{4}-\d{4,}$/i.test(query.trim())) {
-        const res = await authFetch(`/api/threat-intel/cve/${query.trim()}`);
+        const res = await authFetch(`/api/threat-intel/cve/${encodeURIComponent(query.trim())}`);
         const data = await res.json();
-        setResults(data.found ? { results: [data], total_results: 1 } : { results: [], total_results: 0 });
+        if (!res.ok || data.error) {
+          setCveError(data.error || `CVE lookup failed (HTTP ${res.status})`);
+          setResults(null);
+        } else {
+          setResults(data.found ? { results: [data], total_results: 1 } : { results: [], total_results: 0 });
+        }
       } else {
         const res = await authFetch(`/api/threat-intel/cve/search?q=${encodeURIComponent(query.trim())}&limit=15`);
         const data = await res.json();
-        setResults(data);
+        if (!res.ok || data.error) {
+          setCveError(data.error || `NVD search failed (HTTP ${res.status})`);
+          setResults(null);
+        } else {
+          setResults(data);
+        }
       }
     } catch {
-      // ignore
+      setCveError("Unable to reach CVE lookup service.");
+      setResults(null);
     } finally {
       setLoading(false);
     }
@@ -368,6 +387,12 @@ const CVESearch = ({ isDark }) => {
           </button>
         </div>
       </div>
+
+      {cveError && (
+        <div className="p-3.5 text-[12.5px] text-red-400 bg-red-500/10 border-b border-red-500/20">
+          {cveError}
+        </div>
+      )}
 
       {results && (
         <div>
@@ -502,7 +527,7 @@ const IntelligenceAnalysis = () => {
     setDetectedType(detectIOCType(iocInput));
   }, [iocInput]);
 
-  const handleLookup = async (iocOverride) => {
+  const handleLookup = async (iocOverride, forceRefresh = false) => {
     const value = iocOverride || iocInput;
     if (!value.trim()) return;
     setLoading(true);
@@ -510,7 +535,7 @@ const IntelligenceAnalysis = () => {
     setResult(null);
 
     try {
-      const body = { ioc: value.trim(), force: !!iocOverride };
+      const body = { ioc: value.trim(), force: Boolean(forceRefresh) };
       if (activeInvestigation) body.investigation_id = activeInvestigation;
       const res = await authFetch("/api/threat-intel/lookup", {
         method: "POST",
@@ -535,7 +560,7 @@ const IntelligenceAnalysis = () => {
 
   const handleHistorySelect = (ioc) => {
     setIocInput(ioc);
-    handleLookup(ioc);
+    handleLookup(ioc, false);
     setActiveTab("lookup");
   };
 
@@ -832,12 +857,21 @@ const IntelligenceAnalysis = () => {
                           {result.cached ? " · cached" : ""}
                         </p>
                       </div>
-                      <button
-                        onClick={() => navigate(`/node-visualization?seed=${encodeURIComponent(result.ioc)}`)}
-                        className={`w-full h-8 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
-                      >
-                        Open in Investigation Graph &rarr;
-                      </button>
+                      <div className="flex flex-col gap-2">
+                        <button
+                          onClick={() => navigate(`/node-visualization?seed=${encodeURIComponent(result.ioc)}`)}
+                          className={`w-full h-8 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                        >
+                          Open in Investigation Graph &rarr;
+                        </button>
+                        <button
+                          onClick={() => handleLookup(result.ioc, true)}
+                          disabled={loading}
+                          className={`w-full h-8 rounded-md text-[12px] font-medium cursor-pointer transition ${secondaryBtnCls}`}
+                        >
+                          Refresh Live Feeds
+                        </button>
+                      </div>
                     </div>
 
                     {result.threat_score?.breakdown && Object.keys(result.threat_score.breakdown).length > 0 && (

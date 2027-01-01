@@ -250,6 +250,7 @@ def get_saved_keys():
             "shodan": "",
             "abuseIPDB": "",
             "alienVaultOTX": "",
+            "abuseCH": "",
         }
     return {
         "twitter": doc.get("twitter", ""),
@@ -265,6 +266,7 @@ def get_saved_keys():
         "shodan": doc.get("shodan", ""),
         "abuseIPDB": doc.get("abuseIPDB", ""),
         "alienVaultOTX": doc.get("alienVaultOTX", ""),
+        "abuseCH": doc.get("abuseCH", ""),
     }
 
 
@@ -1156,6 +1158,7 @@ def save_keys():
             "shodan": data.get("shodan", ""),
             "abuseIPDB": data.get("abuseIPDB", ""),
             "alienVaultOTX": data.get("alienVaultOTX", ""),
+            "abuseCH": data.get("abuseCH", ""),
         }},
         upsert=True
     )
@@ -1492,6 +1495,8 @@ def ti_lookup():
 
         if not ioc_value:
             return jsonify({"error": "Missing 'ioc' in request body"}), 400
+        if investigation_id and not ObjectId.is_valid(investigation_id):
+            return jsonify({"error": "Invalid investigation_id"}), 400
 
         ioc_type = detect_ioc_type(ioc_value)
         if ioc_type == "unknown":
@@ -1501,49 +1506,67 @@ def ti_lookup():
         if ioc_type == "cve":
             ioc_value = ioc_value.upper()
 
-        # Check cache unless force refresh
+        def _sync_inv_count(inv_id_str):
+            if inv_id_str and ObjectId.is_valid(inv_id_str):
+                cnt = ti_collection.count_documents({"investigation_id": inv_id_str})
+                inv_collection.update_one(
+                    {"_id": ObjectId(inv_id_str)},
+                    {"$set": {"ioc_count": cnt, "updated_at": datetime.datetime.utcnow()}},
+                )
+
+        def _has_valid_source(sources_dict):
+            if not isinstance(sources_dict, dict) or not sources_dict:
+                return False
+            return any(isinstance(v, dict) and not v.get("error") for v in sources_dict.values())
+
+        # Check cache unless force refresh (24h TTL + skip all-errored entries)
         if not force:
             cached = ti_collection.find_one({"ioc": ioc_value})
             if cached:
-                cached.pop("_id", None)
-                # If tagging to an investigation, update the link
-                if investigation_id and cached.get("investigation_id") != investigation_id:
-                    ti_collection.update_one(
-                        {"ioc": ioc_value},
-                        {"$set": {"investigation_id": investigation_id}}
-                    )
-                    inv_collection.update_one(
-                        {"_id": ObjectId(investigation_id)},
-                        {"$inc": {"ioc_count": 1}, "$set": {"updated_at": datetime.datetime.utcnow()}}
-                    )
-                    cached["investigation_id"] = investigation_id
-                cached["cached"] = True
-                return jsonify(cached), 200
+                looked_at = cached.get("looked_up_at")
+                is_fresh = (
+                    isinstance(looked_at, datetime.datetime)
+                    and (datetime.datetime.utcnow() - looked_at).total_seconds() < 86400
+                )
+                if is_fresh and _has_valid_source(cached.get("sources")):
+                    cached.pop("_id", None)
+                    prev_inv_id = cached.get("investigation_id")
+                    if investigation_id and prev_inv_id != investigation_id:
+                        ti_collection.update_one(
+                            {"ioc": ioc_value},
+                            {"$set": {"investigation_id": investigation_id}},
+                        )
+                        _sync_inv_count(prev_inv_id)
+                        _sync_inv_count(investigation_id)
+                        cached["investigation_id"] = investigation_id
+                    cached["cached"] = True
+                    return jsonify(cached), 200
 
         keys = get_saved_keys()
         result = lookup_ioc(ioc_value, keys)
 
-        # Store in MongoDB
-        doc = {
-            "ioc": ioc_value,
-            "ioc_type": ioc_type,
-            "sources": result.get("sources", {}),
-            "threat_score": result.get("threat_score", {}),
-            "looked_up_at": datetime.datetime.utcnow(),
-        }
-        if investigation_id:
-            doc["investigation_id"] = investigation_id
+        # Store in MongoDB when at least one source returned data (avoid poisoning cache with all-error stubs)
+        now = datetime.datetime.utcnow()
+        existing = ti_collection.find_one({"ioc": ioc_value}, {"investigation_id": 1})
+        prev_inv_id = existing.get("investigation_id") if existing else None
+        if _has_valid_source(result.get("sources")) or investigation_id:
+            doc = {
+                "ioc": ioc_value,
+                "ioc_type": ioc_type,
+                "sources": result.get("sources", {}),
+                "threat_score": result.get("threat_score", {}),
+                "looked_up_at": now,
+            }
+            if investigation_id:
+                doc["investigation_id"] = investigation_id
 
-        ti_collection.update_one({"ioc": ioc_value}, {"$set": doc}, upsert=True)
+            ti_collection.update_one({"ioc": ioc_value}, {"$set": doc}, upsert=True)
+            if prev_inv_id and prev_inv_id != investigation_id:
+                _sync_inv_count(prev_inv_id)
+            if investigation_id:
+                _sync_inv_count(investigation_id)
 
-        # Update investigation ioc_count
-        if investigation_id:
-            inv_collection.update_one(
-                {"_id": ObjectId(investigation_id)},
-                {"$inc": {"ioc_count": 1}, "$set": {"updated_at": datetime.datetime.utcnow()}}
-            )
-
-        result["looked_up_at"] = doc["looked_up_at"]
+        result["looked_up_at"] = now
         result["cached"] = False
         if investigation_id:
             result["investigation_id"] = investigation_id
@@ -1604,16 +1627,23 @@ def ti_bulk_lookup():
 
         if not raw_text.strip():
             return jsonify({"error": "Provide 'text' or 'iocs' containing indicators to enrich"}), 400
+        if investigation_id and not ObjectId.is_valid(investigation_id):
+            return jsonify({"error": "Invalid investigation_id"}), 400
 
         keys = get_saved_keys()
         report = lookup_bulk_iocs(
             raw_text, keys, max_iocs=max_iocs, include_private_ips=include_private
         )
         now = datetime.datetime.utcnow()
-        saved_count = 0
+        affected_invs = set()
+        if investigation_id:
+            affected_invs.add(investigation_id)
         for item in report.get("results") or []:
             if item.get("error") and not item.get("sources"):
                 continue
+            prev = ti_collection.find_one({"ioc": item["ioc"]}, {"investigation_id": 1})
+            if prev and prev.get("investigation_id"):
+                affected_invs.add(str(prev["investigation_id"]))
             doc = {
                 "ioc": item["ioc"],
                 "ioc_type": item["ioc_type"],
@@ -1624,13 +1654,14 @@ def ti_bulk_lookup():
             if investigation_id:
                 doc["investigation_id"] = investigation_id
             ti_collection.update_one({"ioc": item["ioc"]}, {"$set": doc}, upsert=True)
-            saved_count += 1
 
-        if investigation_id and saved_count > 0:
-            inv_collection.update_one(
-                {"_id": ObjectId(investigation_id)},
-                {"$inc": {"ioc_count": saved_count}, "$set": {"updated_at": now}},
-            )
+        for inv_id in affected_invs:
+            if ObjectId.is_valid(inv_id):
+                cnt = ti_collection.count_documents({"investigation_id": inv_id})
+                inv_collection.update_one(
+                    {"_id": ObjectId(inv_id)},
+                    {"$set": {"ioc_count": cnt, "updated_at": now}},
+                )
 
         return jsonify(report), 200
     except Exception as e:

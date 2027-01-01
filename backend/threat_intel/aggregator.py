@@ -78,10 +78,10 @@ def _lookup_ip(ip: str, keys: dict) -> dict:
         results["alienvault_otx"] = alienvault_otx.lookup_ip(ip, keys.get("alienVaultOTX", ""))
 
     def tf():
-        results["threatfox"] = abusech.threatfox_search_ioc(ip)
+        results["threatfox"] = abusech.threatfox_search_ioc(ip, keys.get("abuseCH", ""))
 
     def uh():
-        results["urlhaus"] = abusech.urlhaus_lookup_host(ip)
+        results["urlhaus"] = abusech.urlhaus_lookup_host(ip, keys.get("abuseCH", ""))
 
     def idb():
         results["internetdb"] = kev_epss_internetdb.lookup_internetdb(ip)
@@ -107,10 +107,10 @@ def _lookup_domain(domain: str, keys: dict) -> dict:
         results["alienvault_otx"] = alienvault_otx.lookup_domain(domain, keys.get("alienVaultOTX", ""))
 
     def tf():
-        results["threatfox"] = abusech.threatfox_search_ioc(domain)
+        results["threatfox"] = abusech.threatfox_search_ioc(domain, keys.get("abuseCH", ""))
 
     def uh():
-        results["urlhaus"] = abusech.urlhaus_lookup_host(domain)
+        results["urlhaus"] = abusech.urlhaus_lookup_host(domain, keys.get("abuseCH", ""))
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures = [pool.submit(fn) for fn in [vt, sh, otx, tf, uh]]
@@ -130,10 +130,10 @@ def _lookup_url(url: str, keys: dict) -> dict:
         results["alienvault_otx"] = alienvault_otx.lookup_url(url, keys.get("alienVaultOTX", ""))
 
     def tf():
-        results["threatfox"] = abusech.threatfox_search_ioc(url)
+        results["threatfox"] = abusech.threatfox_search_ioc(url, keys.get("abuseCH", ""))
 
     def uh():
-        results["urlhaus"] = abusech.urlhaus_lookup_url(url)
+        results["urlhaus"] = abusech.urlhaus_lookup_url(url, keys.get("abuseCH", ""))
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(fn) for fn in [vt, otx, tf, uh]]
@@ -153,10 +153,10 @@ def _lookup_hash(file_hash: str, keys: dict) -> dict:
         results["alienvault_otx"] = alienvault_otx.lookup_hash(file_hash, keys.get("alienVaultOTX", ""))
 
     def tf():
-        results["threatfox"] = abusech.threatfox_search_ioc(file_hash)
+        results["threatfox"] = abusech.threatfox_search_ioc(file_hash, keys.get("abuseCH", ""))
 
     def mb():
-        results["malwarebazaar"] = abusech.malwarebazaar_lookup_hash(file_hash)
+        results["malwarebazaar"] = abusech.malwarebazaar_lookup_hash(file_hash, keys.get("abuseCH", ""))
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(fn) for fn in [vt, otx, tf, mb]]
@@ -245,14 +245,14 @@ def _compute_threat_score(ioc_type: str, sources: dict) -> dict:
     # abuse.ch sources (weight: 10) — binary: found in threat feeds or not
     abusech_score = 0
     tf = sources.get("threatfox", {})
-    if tf and tf.get("found"):
+    if tf and not tf.get("error") and tf.get("found"):
         abusech_score = max(abusech_score, 80)
     uh = sources.get("urlhaus", {})
-    if uh and uh.get("found"):
+    if uh and not uh.get("error") and uh.get("found"):
         url_count = uh.get("url_count", 0) if isinstance(uh.get("url_count"), int) else 0
         abusech_score = max(abusech_score, min(60 + url_count * 5, 100))
     mb = sources.get("malwarebazaar", {})
-    if mb and mb.get("found"):
+    if mb and not mb.get("error") and mb.get("found"):
         abusech_score = max(abusech_score, 90)
     if abusech_score > 0:
         breakdown["abusech"] = round(abusech_score)
@@ -404,13 +404,13 @@ def get_threat_feeds(keys: dict, limit: int = 20) -> dict:
 
     # ThreatFox recent IOCs
     try:
-        feeds["threatfox"] = abusech.threatfox_recent(days=1, limit=limit)
+        feeds["threatfox"] = abusech.threatfox_recent(days=1, limit=limit, api_key=keys.get("abuseCH", ""))
     except Exception as e:
         feeds["threatfox"] = {"error": str(e)}
 
     # MalwareBazaar recent samples
     try:
-        feeds["malwarebazaar"] = abusech.malwarebazaar_recent(limit=limit)
+        feeds["malwarebazaar"] = abusech.malwarebazaar_recent(limit=limit, api_key=keys.get("abuseCH", ""))
     except Exception as e:
         feeds["malwarebazaar"] = {"error": str(e)}
 

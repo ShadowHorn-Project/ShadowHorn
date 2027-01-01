@@ -4,6 +4,7 @@ Community-driven threat intelligence: IOCs, pulses, and related indicators.
 Fully free with account signup.
 """
 
+from urllib.parse import quote
 import requests
 
 OTX_BASE = "https://otx.alienvault.com/api/v1"
@@ -48,7 +49,10 @@ def lookup_ip(ip: str, api_key: str) -> dict:
     if not api_key:
         return {"error": "AlienVault OTX API key not configured"}
 
-    general = _safe_get(f"{OTX_BASE}/indicators/IPv4/{ip}/general", api_key)
+    section_type = "IPv6" if ":" in (ip or "") else "IPv4"
+    enc_ip = quote((ip or "").strip().strip("[]"), safe="")
+
+    general = _safe_get(f"{OTX_BASE}/indicators/{section_type}/{enc_ip}/general", api_key)
     if "error" in general and "pulse_info" not in general:
         return general
 
@@ -56,7 +60,7 @@ def lookup_ip(ip: str, api_key: str) -> dict:
     pulse_count = general.get("pulse_info", {}).get("count", 0)
     pulses = _extract_pulses(general)
 
-    geo = _safe_get(f"{OTX_BASE}/indicators/IPv4/{ip}/geo", api_key)
+    geo = _safe_get(f"{OTX_BASE}/indicators/{section_type}/{enc_ip}/geo", api_key)
     geo_info = {}
     if "error" not in geo:
         geo_info = {
@@ -67,7 +71,7 @@ def lookup_ip(ip: str, api_key: str) -> dict:
             "longitude": geo.get("longitude"),
         }
 
-    malware = _safe_get(f"{OTX_BASE}/indicators/IPv4/{ip}/malware", api_key)
+    malware = _safe_get(f"{OTX_BASE}/indicators/{section_type}/{enc_ip}/malware", api_key)
     malware_samples = []
     if "error" not in malware:
         for m in malware.get("data", [])[:10]:
@@ -91,14 +95,15 @@ def lookup_domain(domain: str, api_key: str) -> dict:
     if not api_key:
         return {"error": "AlienVault OTX API key not configured"}
 
-    general = _safe_get(f"{OTX_BASE}/indicators/domain/{domain}/general", api_key)
+    enc_domain = quote((domain or "").strip(), safe="")
+    general = _safe_get(f"{OTX_BASE}/indicators/domain/{enc_domain}/general", api_key)
     if "error" in general and "pulse_info" not in general:
         return general
 
     pulse_count = general.get("pulse_info", {}).get("count", 0)
     pulses = _extract_pulses(general)
 
-    geo = _safe_get(f"{OTX_BASE}/indicators/domain/{domain}/geo", api_key)
+    geo = _safe_get(f"{OTX_BASE}/indicators/domain/{enc_domain}/geo", api_key)
     geo_info = {}
     if "error" not in geo:
         geo_info = {
@@ -107,7 +112,7 @@ def lookup_domain(domain: str, api_key: str) -> dict:
             "asn": geo.get("asn", ""),
         }
 
-    malware = _safe_get(f"{OTX_BASE}/indicators/domain/{domain}/malware", api_key)
+    malware = _safe_get(f"{OTX_BASE}/indicators/domain/{enc_domain}/malware", api_key)
     malware_count = 0
     if "error" not in malware:
         malware_count = len(malware.get("data", []))
@@ -126,14 +131,15 @@ def lookup_hash(file_hash: str, api_key: str) -> dict:
     if not api_key:
         return {"error": "AlienVault OTX API key not configured"}
 
-    general = _safe_get(f"{OTX_BASE}/indicators/file/{file_hash}/general", api_key)
+    enc_hash = quote((file_hash or "").strip(), safe="")
+    general = _safe_get(f"{OTX_BASE}/indicators/file/{enc_hash}/general", api_key)
     if "error" in general and "pulse_info" not in general:
         return general
 
     pulse_count = general.get("pulse_info", {}).get("count", 0)
     pulses = _extract_pulses(general)
 
-    analysis = _safe_get(f"{OTX_BASE}/indicators/file/{file_hash}/analysis", api_key)
+    analysis = _safe_get(f"{OTX_BASE}/indicators/file/{enc_hash}/analysis", api_key)
     analysis_info = {}
     if "error" not in analysis:
         aresult = analysis.get("analysis", {})
@@ -158,7 +164,8 @@ def lookup_url(url: str, api_key: str) -> dict:
     if not api_key:
         return {"error": "AlienVault OTX API key not configured"}
 
-    general = _safe_get(f"{OTX_BASE}/indicators/url/{url}/general", api_key)
+    enc_url = quote((url or "").strip(), safe="")
+    general = _safe_get(f"{OTX_BASE}/indicators/url/{enc_url}/general", api_key)
     if "error" in general and "pulse_info" not in general:
         return general
 

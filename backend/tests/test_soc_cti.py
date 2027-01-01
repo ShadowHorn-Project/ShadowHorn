@@ -133,5 +133,67 @@ class TestSTIXAndCSVExporters(unittest.TestCase):
         self.assertTrue(csv_text.startswith("ioc,ioc_type,threat_score,"))
 
 
+class TestAbuseCHOTXAndVTHardening(unittest.TestCase):
+    def test_abusech_missing_key_and_non_ok_query_status_never_score_critical(self):
+        from unittest.mock import MagicMock, patch
+        from threat_intel import abusech
+
+        # Missing Auth-Key returns structured requires_api_key notice (never HTTP 401 crash)
+        with patch.dict(os.environ, {"ABUSECH_AUTH_KEY": ""}):
+            res = abusech.threatfox_search_ioc("1.1.1.1")
+            self.assertTrue(res.get("requires_api_key"))
+            self.assertFalse(res.get("found", False))
+
+        # Non-"ok" query_status (e.g., illegal_hash / no_api_key) must return error, NOT found=True
+        fake_resp = MagicMock(status_code=200)
+        fake_resp.json.return_value = {"query_status": "illegal_hash", "data": "Invalid hash"}
+        with patch("threat_intel.abusech.requests.post", return_value=fake_resp):
+            mb = abusech.malwarebazaar_lookup_hash("badhash", api_key="test-key")
+            tf = abusech.threatfox_search_ioc("badhash", api_key="test-key")
+            uh = abusech.urlhaus_lookup_url("http://example.com", api_key="test-key")
+            self.assertIn("error", mb)
+            self.assertFalse(mb.get("found", False))
+            self.assertIn("error", tf)
+            self.assertIn("error", uh)
+
+        # Scoring with errored abuse.ch sources must never produce 60-90 CRITICAL false positives
+        score = _compute_threat_score("hash", {"malwarebazaar": mb, "threatfox": tf})
+        self.assertEqual(score["score"], 0)
+        self.assertEqual(score["severity"], "unknown")
+
+    def test_otx_ipv6_and_url_quoting(self):
+        from unittest.mock import patch
+        from threat_intel import alienvault_otx as otx
+
+        seen_urls = []
+
+        def fake_get(url, api_key):
+            seen_urls.append(url)
+            return {"pulse_info": {"count": 0, "pulses": []}}
+
+        with patch.object(otx, "_safe_get", side_effect=fake_get):
+            otx.lookup_ip("2606:4700:4700::1111", "key123")
+            otx.lookup_url("https://evil.example/path?a=1&b=2", "key123")
+
+        self.assertTrue(any("/indicators/IPv6/2606%3A4700%3A4700%3A%3A1111/general" in u for u in seen_urls))
+        self.assertTrue(any("/indicators/url/https%3A%2F%2Fevil.example%2Fpath%3Fa%3D1%26b%3D2/general" in u for u in seen_urls))
+
+    def test_vt_lookup_url_does_not_submit_on_401_or_429(self):
+        from unittest.mock import patch
+        from threat_intel import virustotal as vt
+
+        with patch.object(vt, "_safe_get", return_value={"error": "HTTP 429", "status_code": 429}):
+            with patch("threat_intel.virustotal.requests.post") as mock_post:
+                res = vt.lookup_url("https://example.com", "key123")
+        mock_post.assert_not_called()
+        self.assertEqual(res.get("error"), "HTTP 429")
+
+    def test_compressed_ipv6_boundary_extraction(self):
+        iocs = extract_iocs_from_text("Loopback ::1 and prefix 2001:4860:4860:: seen", include_private_ips=True)
+        vals = {x["ioc"] for x in iocs}
+        self.assertIn("::1", vals)
+        self.assertIn("2001:4860:4860::", vals)
+
+
 if __name__ == "__main__":
     unittest.main()

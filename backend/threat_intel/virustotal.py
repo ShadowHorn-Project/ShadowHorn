@@ -21,7 +21,7 @@ def _safe_get(url: str, api_key: str) -> dict:
         resp = requests.get(url, headers=_headers(api_key), timeout=TIMEOUT)
         if resp.status_code == 200:
             return resp.json()
-        return {"error": f"HTTP {resp.status_code}", "detail": resp.text[:500]}
+        return {"error": f"HTTP {resp.status_code}", "status_code": resp.status_code, "detail": resp.text[:500]}
     except requests.RequestException as e:
         return {"error": str(e)}
 
@@ -125,8 +125,8 @@ def lookup_url(url: str, api_key: str) -> dict:
     url_id = base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
     raw = _safe_get(f"{VT_BASE}/urls/{url_id}", api_key)
 
-    if "error" in raw and "data" not in raw:
-        # URL may not have been scanned yet — submit it
+    if raw.get("status_code") == 404 and "data" not in raw:
+        # URL has not been scanned yet — submit it only on HTTP 404 (never on 401/429/5xx)
         try:
             submit = requests.post(
                 f"{VT_BASE}/urls",

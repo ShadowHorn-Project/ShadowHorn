@@ -116,20 +116,26 @@ def extract_iocs_from_text(
         except ValueError:
             continue
 
-    # 4b. IPv6 tokens (including compressed form like 2001:db8::1)
-    for token in re.findall(r"[0-9a-fA-F:]{3,39}", normalized):
+    # 4b. IPv6 tokens (including compressed forms like ::1, 2001:db8::1, 2001:4860:4860::)
+    for token in re.findall(r"[0-9a-fA-F:]{2,39}", normalized):
         if token.count(":") < 2:
             continue
-        cand = token.strip(":")
-        try:
-            ip_obj = ipaddress.ip_address(cand)
-            if ip_obj.version != 6:
+        candidates = [token]
+        if token.endswith(":") and not token.endswith("::"):
+            candidates.append(token[:-1])
+        if token.startswith(":") and not token.startswith("::"):
+            candidates.append(token[1:])
+        for cand in candidates:
+            try:
+                ip_obj = ipaddress.ip_address(cand)
+                if ip_obj.version != 6:
+                    continue
+                if not include_private_ips and not ip_obj.is_global:
+                    break
+                add(str(ip_obj), "ip")
+                break
+            except ValueError:
                 continue
-            if not include_private_ips and not ip_obj.is_global:
-                continue
-            add(str(ip_obj), "ip")
-        except ValueError:
-            continue
 
     # 5. Domains (exclude file names, already-seen URL hosts, and email local parts)
     email_stripped = re.sub(r"[A-Za-z0-9._%+-]+@", " ", normalized)
