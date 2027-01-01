@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useContext } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import logo from "../assets/logo.png";
 import { ThemeContext } from "../contexts/ThemeContext";
-import { clearAuth } from "../utils/auth";
+import { logoutSession } from "../utils/auth";
 
 const ROUTE_TITLES = {
   "/dashboard": "Overview",
@@ -148,8 +148,8 @@ const Topbar = () => {
     }
   };
 
-  const handleLogout = () => {
-    clearAuth();
+  const handleLogout = async () => {
+    await logoutSession();
     setDropdownOpen(false);
     navigate("/login");
     window.location.reload();

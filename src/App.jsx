@@ -24,7 +24,7 @@ function App() {
 
   useEffect(() => {
     verifyToken().then((result) => {
-      if (!result) {
+      if (!result || result.must_change_password) {
         clearAuth();
         setIsLoggedIn(false);
       }

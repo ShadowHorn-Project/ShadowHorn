@@ -21,6 +21,21 @@ export function clearAuth() {
   localStorage.removeItem(USER_KEY);
 }
 
+export async function logoutSession() {
+  const token = getToken();
+  if (token) {
+    try {
+      await fetch(`${API_BASE}/api/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // Best-effort server-side revocation; always clear local session.
+    }
+  }
+  clearAuth();
+}
+
 export async function verifyToken() {
   const token = getToken();
   if (!token) return null;
@@ -56,6 +71,19 @@ export async function authFetch(path, options = {}) {
     clearAuth();
     window.location.href = "/login";
     throw new Error("Session expired");
+  }
+
+  if (res.status === 403) {
+    try {
+      const cloned = await res.clone().json();
+      if (cloned?.must_change_password) {
+        clearAuth();
+        window.location.href = "/login";
+        throw new Error("Password rotation required");
+      }
+    } catch (err) {
+      if (err?.message === "Password rotation required") throw err;
+    }
   }
 
   return res;

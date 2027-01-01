@@ -2,7 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 import { ThemeContext } from "../contexts/ThemeContext";
-import { authFetch } from "../utils/auth";
+import { authFetch, setAuth, getUser } from "../utils/auth";
 
 const AI_KEYS = [
   {
@@ -80,6 +80,51 @@ const Settings = () => {
   const [messageType, setMessageType] = useState("success");
   const [testingAI, setTestingAI] = useState(false);
   const [aiTestResult, setAiTestResult] = useState(null);
+  const [pwForm, setPwForm] = useState({ current: "", next: "", confirm: "" });
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState({ text: "", type: "success" });
+
+  const handlePasswordChange = async (e) => {
+    e.preventDefault();
+    setPwMsg({ text: "", type: "success" });
+    if (!pwForm.current || !pwForm.next) {
+      setPwMsg({ text: "Enter both your current and new password.", type: "error" });
+      return;
+    }
+    if (pwForm.next.length < 4) {
+      setPwMsg({ text: "New password must be at least 4 characters.", type: "error" });
+      return;
+    }
+    if (pwForm.next !== pwForm.confirm) {
+      setPwMsg({ text: "New passwords do not match.", type: "error" });
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await authFetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: pwForm.current,
+          new_password: pwForm.next,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPwMsg({ text: data.error || "Failed to update password.", type: "error" });
+      } else {
+        if (data.token) {
+          setAuth(data.token, getUser() || "shadowhorn");
+        }
+        setPwForm({ current: "", next: "", confirm: "" });
+        setPwMsg({ text: "Password updated. All other sessions have been revoked.", type: "success" });
+      }
+    } catch {
+      setPwMsg({ text: "Unable to reach backend server.", type: "error" });
+    } finally {
+      setPwBusy(false);
+    }
+  };
 
   useEffect(() => {
     authFetch("/api/get-keys")
@@ -361,6 +406,61 @@ const Settings = () => {
                 </div>
               ))}
             </div>
+          </div>
+          {/* Account Security — Change Password */}
+          <div className="app-surface rounded-lg overflow-hidden">
+            <div className={`px-4 py-3 border-b ${borderCls}`}>
+              <h2 className="text-[14px] font-semibold">Account Security</h2>
+              <p className={`text-[12px] mt-0.5 ${mutedCls}`}>
+                Rotate your operator password. Changing your password immediately revokes all existing sessions and tokens.
+              </p>
+            </div>
+            <form onSubmit={handlePasswordChange} className="p-4 space-y-3 max-w-xl" autoComplete="off">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className={`block text-[12px] font-medium mb-1 ${mutedCls}`}>Current password</label>
+                  <input
+                    type="password"
+                    value={pwForm.current}
+                    onChange={(e) => setPwForm((p) => ({ ...p, current: e.target.value }))}
+                    placeholder="Current password"
+                    className={inputCls(false)}
+                  />
+                </div>
+                <div>
+                  <label className={`block text-[12px] font-medium mb-1 ${mutedCls}`}>New password</label>
+                  <input
+                    type="password"
+                    value={pwForm.next}
+                    onChange={(e) => setPwForm((p) => ({ ...p, next: e.target.value }))}
+                    placeholder="Minimum 4 chars"
+                    className={inputCls(false)}
+                  />
+                </div>
+                <div>
+                  <label className={`block text-[12px] font-medium mb-1 ${mutedCls}`}>Confirm new</label>
+                  <input
+                    type="password"
+                    value={pwForm.confirm}
+                    onChange={(e) => setPwForm((p) => ({ ...p, confirm: e.target.value }))}
+                    placeholder="Re-enter password"
+                    className={inputCls(false)}
+                  />
+                </div>
+              </div>
+              {pwMsg.text && (
+                <p className={`text-[12px] ${pwMsg.type === "error" ? "text-red-400" : "text-emerald-400"}`}>
+                  {pwMsg.text}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={pwBusy}
+                className="px-3.5 h-8 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[12px] font-medium transition cursor-pointer disabled:opacity-40"
+              >
+                {pwBusy ? "Updating..." : "Update Password"}
+              </button>
+            </form>
           </div>
         </div>
       </div>
