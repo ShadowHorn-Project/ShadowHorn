@@ -31,7 +31,8 @@ class TestUsernameHunter(unittest.TestCase):
 
         summary = uh.get_catalog_summary()
         self.assertEqual(summary["total_sites"], len(sites))
-        self.assertGreaterEqual(summary["api_backed_sites"], 25)
+        self.assertGreaterEqual(summary["total_sites"], 450)
+        self.assertGreaterEqual(summary["api_backed_sites"], 90)
         self.assertIn("Security", summary["categories"])
         self.assertIn("Developer", summary["categories"])
 
@@ -102,6 +103,66 @@ class TestUsernameHunter(unittest.TestCase):
             site, "alice", 200, "https://example.org/alice", "<html><title>Welcome</title><body>Sign up today</body></html>"
         )
         self.assertFalse(found_generic)
+
+        # Soft-404 <title> markers (e.g., Steam error page, Substack search page) must be rejected
+        for bad_title in (
+            "Steam Community :: Error",
+            'Search "alice" on Substack',
+            "User Not Found - Site",
+        ):
+            html_bad = f"<html><title>{bad_title}</title><body>alice</body></html>"
+            found_title, _, _ = uh._evaluate_html_response(
+                {"name": "Soft404"}, "alice", 200, "https://example.org/alice", html_bad
+            )
+            self.assertFalse(found_title, f"Expected soft-404 title to be rejected: {bad_title}")
+
+        # Per-site not_found_patterns and exists_patterns must be enforced
+        site_pat = {"name": "PatSite", "not_found_patterns": ["no such profile"], "exists_patterns": ["member since"]}
+        self.assertFalse(
+            uh._evaluate_html_response(site_pat, "alice", 200, "https://ex.org/alice", "<html><title>alice</title>no such profile</html>")[0]
+        )
+        self.assertFalse(
+            uh._evaluate_html_response(site_pat, "alice", 200, "https://ex.org/alice", "<html><title>alice</title>hello world</html>")[0]
+        )
+        found_ok, conf_ok, _ = uh._evaluate_html_response(
+            site_pat, "alice", 200, "https://ex.org/alice", "<html><title>alice</title>member since 2024</html>"
+        )
+        self.assertTrue(found_ok)
+        self.assertEqual(conf_ok, "high")
+
+    def test_fast_only_and_high_only_modes(self):
+        import asyncio
+
+        mini_sites = [
+            {"name": "ApiSite", "category": "Developer", "mode": "json_api", "url": "https://api.example/{u}"},
+            {"name": "HtmlHigh", "category": "Social", "mode": "html", "url": "https://high.example/{u}"},
+            {"name": "HtmlMed", "category": "Social", "mode": "html", "url": "https://med.example/{u}"},
+        ]
+
+        async def fake_check(session, sem, site, username):
+            conf = "medium" if site["name"] == "HtmlMed" else "high"
+            ver = "json_api" if site["mode"] == "json_api" else "html_meta"
+            return {
+                "site": site["name"],
+                "category": site["category"],
+                "url": site["url"].replace("{u}", username),
+                "found": True,
+                "confidence": conf,
+                "verification": ver,
+                "metadata": {},
+                "pivots": {},
+            }
+
+        with patch.object(uh, "_check_single_site", side_effect=fake_check):
+            # fast_only=True should only probe json_api sites
+            fast_res = asyncio.run(uh.hunt_username_async("alice", sites=mini_sites, fast_only=True))
+            self.assertEqual(fast_res["total_checked"], 1)
+            self.assertEqual([p["site"] for p in fast_res["found_profiles"]], ["ApiSite"])
+
+            # high_only=True should drop medium confidence matches
+            high_res = asyncio.run(uh.hunt_username_async("alice", sites=mini_sites, high_only=True))
+            self.assertEqual(high_res["total_checked"], 3)
+            self.assertEqual(sorted(p["site"] for p in high_res["found_profiles"]), ["ApiSite", "HtmlHigh"])
 
     def test_extract_pivots(self):
         text = "Contact me at alice@sec.example or @alice_sec — blog https://alice.dev and https://schema.org/Person"

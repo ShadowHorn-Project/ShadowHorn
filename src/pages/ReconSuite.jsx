@@ -110,6 +110,8 @@ const ReconSuite = () => {
   const [catalog, setCatalog] = useState(null);
   const [usernameInput, setUsernameInput] = useState("");
   const [selectedCategories, setSelectedCategories] = useState([]);
+  const [fastOnly, setFastOnly] = useState(false);
+  const [highOnly, setHighOnly] = useState(false);
   const [showScope, setShowScope] = useState(false);
   const [hunterLoading, setHunterLoading] = useState(false);
   const [hunterError, setHunterError] = useState("");
@@ -178,6 +180,8 @@ const ReconSuite = () => {
           body: JSON.stringify({
             username: target,
             categories: selectedCategories.length ? selectedCategories : undefined,
+            fast_only: fastOnly,
+            high_only: highOnly,
           }),
         });
         const data = await res.json();
@@ -200,7 +204,7 @@ const ReconSuite = () => {
         setHunterLoading(false);
       }
     },
-    [usernameInput, selectedCategories]
+    [usernameInput, selectedCategories, fastOnly, highOnly]
   );
 
   const runEmailIntel = useCallback(
@@ -483,6 +487,32 @@ const ReconSuite = () => {
                       Scope: {selectedCategories.length ? `${selectedCategories.length} selected` : `All (${catalog.total_sites})`}
                     </button>
                   )}
+                  <button
+                    onClick={() => setFastOnly((v) => !v)}
+                    className={`h-9 px-3 rounded-md border text-[12px] font-medium cursor-pointer transition ${
+                      fastOnly
+                        ? isDark
+                          ? "bg-cyan-500/20 border-cyan-500/50 text-cyan-200"
+                          : "bg-cyan-600 border-cyan-600 text-white"
+                        : secondaryBtnCls
+                    }`}
+                    title="Fast API-Only mode: probes only JSON API-backed platforms (~3-5s, zero HTML noise)"
+                  >
+                    Fast API{catalog?.api_backed_sites ? ` (${catalog.api_backed_sites})` : ""}
+                  </button>
+                  <button
+                    onClick={() => setHighOnly((v) => !v)}
+                    className={`h-9 px-3 rounded-md border text-[12px] font-medium cursor-pointer transition ${
+                      highOnly
+                        ? isDark
+                          ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-200"
+                          : "bg-emerald-600 border-emerald-600 text-white"
+                        : secondaryBtnCls
+                    }`}
+                    title="Filter to high-confidence & API-verified matches only"
+                  >
+                    High-Conf Only
+                  </button>
                   <button
                     onClick={() => runUsernameHunt()}
                     disabled={hunterLoading || !usernameInput.trim()}

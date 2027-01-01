@@ -342,6 +342,9 @@ func (a *App) cmdScan(ctx context.Context, args []string, forceProfile bool) err
 	fs.BoolVar(profileFlag, "p", forceProfile, "Run full Unified Target Profile")
 	hint := fs.String("hint", "", "Optional 2nd clue for unified profile (email or domain)")
 	categories := fs.String("categories", "", "Comma-separated categories for username hunt (e.g. Developer,Security)")
+	fastOnly := fs.Bool("fast", false, "Ultra-fast API-only scan (96 JSON API platforms, zero HTML noise)")
+	highOnly := fs.Bool("high-only", false, "Show only high-confidence / API-verified matches")
+	outFile := fs.String("out", "", "Save full structured JSON results to a file while streaming live terminal output")
 	openGraph := fs.Bool("open", false, "Correlate discovered entities and open the full interactive Entity Graph Case in your browser")
 	correlateFlag := fs.Bool("correlate", false, "Chain cross-entity correlation (emails, domains, IPs, CVEs & relationships) after scan")
 	rawFlag := fs.Bool("raw", false, "Skip automatic cross-entity correlation on --open and open raw module graph")
@@ -359,7 +362,7 @@ func (a *App) cmdScan(ctx context.Context, args []string, forceProfile bool) err
 		return err
 	}
 	if fs.NArg() < 1 {
-		return errors.New("usage: shadowhorn scan <username|email|domain|ip|cve> [--profile] [--open] [--json]")
+		return errors.New("usage: shadowhorn scan <username|email|domain|ip|cve> [--fast] [--high-only] [--out file.json] [--profile] [--open] [--json]")
 	}
 	rawTarget := strings.TrimSpace(fs.Arg(0))
 
@@ -388,15 +391,15 @@ func (a *App) cmdScan(ctx context.Context, args []string, forceProfile bool) err
 	autoCorrelate := (*correlateFlag || *openGraph) && !*rawFlag && !*asJSON
 	switch mode {
 	case "profile":
-		return a.runProfileScan(ctx, client, baseURL, cleanTarget, *hint, *openGraph, *asJSON, st)
+		return a.runProfileScan(ctx, client, baseURL, cleanTarget, *hint, *openGraph, *asJSON, *outFile, st)
 	case "username":
-		return a.runUsernameScan(ctx, client, baseURL, cleanTarget, *categories, *openGraph, autoCorrelate, *asJSON, st)
+		return a.runUsernameScan(ctx, client, baseURL, cleanTarget, *categories, *fastOnly, *highOnly, *openGraph, autoCorrelate, *asJSON, *outFile, st)
 	case "email":
-		return a.runEmailScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, st)
+		return a.runEmailScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, *outFile, st)
 	case "domain":
-		return a.runDomainScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, st)
+		return a.runDomainScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, *outFile, st)
 	case "ioc":
-		return a.runIOCScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, st)
+		return a.runIOCScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, *outFile, st)
 	default:
 		return fmt.Errorf("unsupported scan type %q (use auto, username, email, domain, ioc, or profile)", mode)
 	}
@@ -409,6 +412,7 @@ func reorderFlagsBeforePositional(args []string) []string {
 		"--type": true, "-type": true,
 		"--hint": true, "-hint": true,
 		"--categories": true, "-categories": true,
+		"--out": true, "-out": true,
 		"--url": true, "-url": true,
 		"--user": true, "-user": true,
 		"--pass": true, "-pass": true,
@@ -538,8 +542,26 @@ func (c *apiClient) postSSE(ctx context.Context, path string, payload any, onEve
 	return resp.StatusCode, scanner.Err()
 }
 
-func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, username, categories string, openGraph, autoCorrelate, asJSON bool, st ansiStyle) error {
+func saveJSONReport(path string, v any) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	return os.WriteFile(path, b, 0o600)
+}
+
+func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, username, categories string, fastOnly, highOnly, openGraph, autoCorrelate, asJSON bool, outFile string, st ansiStyle) error {
 	payload := map[string]any{"username": username}
+	if fastOnly {
+		payload["fast_only"] = true
+	}
+	if highOnly {
+		payload["high_only"] = true
+	}
 	if strings.TrimSpace(categories) != "" {
 		var cats []string
 		for _, part := range strings.Split(categories, ",") {
@@ -712,13 +734,24 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 		fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.gray(padRight("Next Step", 12)), st.silver(fmt.Sprintf("shadowhorn scan %s --correlate --open", username)))
 		fmt.Fprintf(a.Out, "  %s\n\n", st.dim("└"+strings.Repeat("─", 87)))
 	}
+	if outFile != "" {
+		exportObj := any(res)
+		if correlatedProf != nil {
+			exportObj = map[string]any{"username_scan": res, "correlated_profile": correlatedProf}
+		}
+		if err := saveJSONReport(outFile, exportObj); err != nil {
+			fmt.Fprintf(a.Err, "  Warning: could not save report to %s: %v\n", outFile, err)
+		} else {
+			fmt.Fprintf(a.Out, "  %s Saved JSON report to %s\n\n", st.boldGreen("[+]"), st.white(outFile))
+		}
+	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email string, openGraph, asJSON bool, st ansiStyle) error {
+func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email string, openGraph, asJSON bool, outFile string, st ansiStyle) error {
 	var sp *liveSpinner
 	if !asJSON {
 		sp = startSpinner(a.Err, st, "Running DNS, PGP, breach & stealer intelligence")
@@ -749,13 +782,16 @@ func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email str
 
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=email&target=%s", baseURL, url.QueryEscape(email))
 	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
+	if outFile != "" {
+		_ = saveJSONReport(outFile, res)
+	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target string, openGraph, asJSON bool, st ansiStyle) error {
+func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target string, openGraph, asJSON bool, outFile string, st ansiStyle) error {
 	var sp *liveSpinner
 	if !asJSON {
 		sp = startSpinner(a.Err, st, "Enumerating DNS, subdomains, TLS, ports & CVEs")
@@ -795,13 +831,16 @@ func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target s
 
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=domain&target=%s", baseURL, url.QueryEscape(target))
 	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
+	if outFile != "" {
+		_ = saveJSONReport(outFile, res)
+	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string, openGraph, asJSON bool, st ansiStyle) error {
+func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string, openGraph, asJSON bool, outFile string, st ansiStyle) error {
 	var sp *liveSpinner
 	if !asJSON {
 		sp = startSpinner(a.Err, st, "Enriching IOC across CTI feeds, NVD, KEV & EPSS")
@@ -834,13 +873,16 @@ func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string,
 	}
 	graphURL := fmt.Sprintf("%s/node-visualization?seed=%s", baseURL, url.QueryEscape(ioc))
 	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
+	if outFile != "" {
+		_ = saveJSONReport(outFile, resp)
+	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
 	return nil
 }
 
-func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target, hint string, openGraph, asJSON bool, st ansiStyle) error {
+func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target, hint string, openGraph, asJSON bool, outFile string, st ansiStyle) error {
 	var sp *liveSpinner
 	if !asJSON {
 		sp = startSpinner(a.Err, st, "Correlating target across recon engines & AI analyst")
@@ -897,6 +939,9 @@ func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target,
 		fmt.Fprintf(a.Out, "  %s  %s\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(openURL)))
 	}
 	fmt.Fprintln(a.Out)
+	if outFile != "" {
+		_ = saveJSONReport(outFile, prof)
+	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(openURL)
 	}

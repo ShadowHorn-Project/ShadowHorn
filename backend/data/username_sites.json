@@ -537,12 +537,10 @@
   {
     "name": "Packagist",
     "category": "Packages",
-    "mode": "html",
+    "mode": "json_api",
     "url": "https://packagist.org/users/{u}/",
-    "not_found": [
-      "page not found",
-      "404"
-    ]
+    "probe_url": "https://packagist.org/users/{u}/packages.json",
+    "json_exists": "packages"
   },
   {
     "name": "NuGet",
@@ -751,9 +749,11 @@
     "name": "Substack",
     "category": "Writing",
     "mode": "html",
-    "url": "https://substack.com/@{u}",
+    "url": "https://{u}.substack.com",
     "not_found": [
       "page not found",
+      "nothing here",
+      "search \"",
       "404"
     ]
   },
@@ -1166,7 +1166,8 @@
     "url": "https://steamcommunity.com/id/{u}",
     "not_found": [
       "the specified profile could not be found",
-      "404"
+      "404",
+      "steam community :: error"
     ]
   },
   {
@@ -2510,12 +2511,11 @@
   {
     "name": "Clojars",
     "category": "Packages",
-    "mode": "html",
+    "mode": "json_api",
     "url": "https://clojars.org/users/{u}",
-    "not_found": [
-      "404",
-      "not found"
-    ]
+    "probe_url": "https://clojars.org/api/groups/{u}",
+    "json_list_first": true,
+    "json_exists": "jar_name"
   },
   {
     "name": "Anaconda",
@@ -4462,7 +4462,8 @@
     "url": "https://www.coursera.org/user/{u}",
     "not_found": [
       "404",
-      "not found"
+      "not found",
+      "online courses from top universities"
     ]
   },
   {
@@ -4917,6 +4918,26 @@
       "404",
       "not found",
       "does not exist"
+    ]
+  },
+  {
+    "name": "Ollama",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://ollama.com/{u}",
+    "not_found": [
+      "404",
+      "page not found"
+    ]
+  },
+  {
+    "name": "HackMD",
+    "category": "Developer",
+    "mode": "html",
+    "url": "https://hackmd.io/@{u}",
+    "not_found": [
+      "page not found",
+      "404"
     ]
   }
 ]

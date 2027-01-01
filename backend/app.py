@@ -2003,10 +2003,19 @@ def osint_username_hunt():
     data = request.get_json() or {}
     username = (data.get("username") or "").strip()
     categories = data.get("categories")
+    fast_only = bool(data.get("fast_only"))
+    high_only = bool(data.get("high_only"))
     if not username:
         return jsonify({"error": "username is required"}), 400
     try:
-        report = asyncio.run(hunt_username_async(username, categories=categories))
+        report = asyncio.run(
+            hunt_username_async(
+                username,
+                categories=categories,
+                fast_only=fast_only,
+                high_only=high_only,
+            )
+        )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -2039,12 +2048,19 @@ def osint_username_hunt_stream():
     data = request.get_json() or {}
     username = (data.get("username") or "").strip()
     categories = data.get("categories")
+    fast_only = bool(data.get("fast_only"))
+    high_only = bool(data.get("high_only"))
     if not username:
         return jsonify({"error": "username is required"}), 400
 
     def _generate():
         try:
-            for event in stream_username_hunt(username, categories=categories):
+            for event in stream_username_hunt(
+                username,
+                categories=categories,
+                fast_only=fast_only,
+                high_only=high_only,
+            ):
                 if event.get("type") == "done" and isinstance(event.get("result"), dict):
                     report = event["result"]
                     ident = sanitize_identifier(report["username"])

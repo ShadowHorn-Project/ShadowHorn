@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -296,5 +297,74 @@ func TestCmdScanUsernameStreamsLiveHits(t *testing.T) {
 	col2 := strings.Index(stripANSI.ReplaceAllString(lines[3], ""), "https://")
 	if col1 <= 0 || col1 != col2 {
 		t.Fatalf("URL columns misaligned under ANSI colors: col1=%d col2=%d\n%s", col1, col2, stripANSI.ReplaceAllString(buf.String(), ""))
+	}
+}
+
+func TestCmdScanFlagsFastHighOnlyAndOut(t *testing.T) {
+	var gotPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/login":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-fast", "must_change_password": false})
+		case "/api/osint/username-hunt/stream":
+			_ = json.NewDecoder(r.Body).Decode(&gotPayload)
+			w.Header().Set("Content-Type", "text/event-stream")
+			writeEv := func(ev map[string]any) {
+				b, _ := json.Marshal(ev)
+				_, _ = w.Write([]byte("data: " + string(b) + "\n\n"))
+			}
+			writeEv(map[string]any{"type": "start", "username": "torvalds", "total_sites": 96})
+			writeEv(map[string]any{
+				"type": "hit", "checked": 1, "total": 96, "found": 1,
+				"profile": map[string]any{
+					"site": "GitHub", "category": "Developer", "verification": "json_api",
+					"confidence": "high", "url": "https://github.com/torvalds",
+				},
+			})
+			writeEv(map[string]any{
+				"type": "done",
+				"result": map[string]any{
+					"username": "torvalds", "total_checked": 96, "total_found": 1,
+					"high_confidence_found": 1, "elapsed_seconds": 2.1,
+					"found_profiles": []map[string]any{
+						{"site": "GitHub", "category": "Developer", "verification": "json_api", "confidence": "high", "url": "https://github.com/torvalds"},
+					},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	outFile := t.TempDir() + "/torvalds_report.json"
+	var out bytes.Buffer
+	app := &App{
+		HomeDir: t.TempDir(),
+		In:      strings.NewReader(""),
+		Out:     &out,
+		Err:     &bytes.Buffer{},
+	}
+	err := app.Run(context.Background(), []string{
+		"scan", "torvalds", "--fast", "--high-only", "--out", outFile,
+		"--url", srv.URL, "--user", "shadowhorn", "--pass", "kali",
+	})
+	if err != nil {
+		t.Fatalf("fast scan with --out failed: %v", err)
+	}
+	if gotPayload["fast_only"] != true || gotPayload["high_only"] != true {
+		t.Fatalf("expected fast_only=true and high_only=true in payload, got %#v", gotPayload)
+	}
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("expected JSON report at %s, got err: %v", outFile, err)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatalf("invalid JSON in %s: %v", outFile, err)
+	}
+	if saved["username"] != "torvalds" {
+		t.Fatalf("unexpected saved JSON report: %#v", saved)
 	}
 }

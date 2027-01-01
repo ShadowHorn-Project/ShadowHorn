@@ -49,6 +49,23 @@ def _connector_family() -> int:
 # Generic soft-404 login/error redirect paths that indicate a missing account.
 SOFT_404_REDIRECT_MARKERS = ("/login", "/signin", "/sign_in", "/404", "/not-found", "/error")
 
+# Generic soft-404 <title> / og:title markers that indicate an error or search fallback page.
+SOFT_404_TITLE_MARKERS = (
+    ":: error",
+    "page not found",
+    "user not found",
+    "profile not found",
+    "account not found",
+    "404 not found",
+    "404 error",
+    "not found |",
+    "doesn't exist",
+    "does not exist",
+    "account suspended",
+    "search \"",
+    "search '",
+)
+
 # Domains to ignore when extracting external pivot websites from bios/HTML.
 NOISE_DOMAINS = {
     "w3.org",
@@ -231,7 +248,7 @@ def _evaluate_html_response(
 
     body_lower = body.lower()
 
-    for marker in site.get("not_found") or []:
+    for marker in list(site.get("not_found") or []) + list(site.get("not_found_patterns") or []):
         if marker.lower() in body_lower:
             return False, "none", {}
 
@@ -239,12 +256,21 @@ def _evaluate_html_response(
     if require_text and require_text.lower() not in body_lower:
         return False, "none", {}
 
+    for marker in site.get("exists_patterns") or []:
+        if marker.lower() not in body_lower:
+            return False, "none", {}
+
     meta = extract_html_metadata(body)
+
+    # Reject soft-404 pages whose <title> / og:title clearly declares an error or search page.
+    title_low = (meta.get("display_name") or "").lower()
+    if title_low and any(m in title_low for m in SOFT_404_TITLE_MARKERS):
+        return False, "none", {}
 
     # Confidence grading: high if username appears in title/metadata/body or require_text matched.
     u_lower = username.lower()
-    title_or_bio = f"{meta.get('display_name', '')} {meta.get('bio', '')}".lower()
-    if require_text or u_lower in title_or_bio:
+    title_or_bio = f"{title_low} {(meta.get('bio') or '').lower()}"
+    if require_text or site.get("exists_patterns") or u_lower in title_or_bio:
         confidence = "high"
     elif u_lower in body_lower:
         confidence = "medium"
@@ -387,10 +413,19 @@ async def hunt_username_async(
     timeout: float = DEFAULT_TIMEOUT,
     sites: list[dict[str, Any]] | None = None,
     on_result: Callable[[dict[str, Any], int, int], None] | None = None,
+    fast_only: bool = False,
+    high_only: bool = False,
 ) -> dict[str, Any]:
-    """Scan all curated platforms concurrently and aggregate discovered profiles & pivots."""
+    """Scan curated platforms concurrently and aggregate discovered profiles & pivots.
+
+    - fast_only=True probes only JSON API-backed sites (ultra-fast ~3-5s, zero HTML noise).
+    - high_only=True keeps only high-confidence / API-verified matches.
+    """
     clean_user = validate_username(username)
     catalog = sites if sites is not None else load_sites()
+
+    if fast_only:
+        catalog = [s for s in catalog if s.get("mode") == "json_api"]
 
     if categories:
         cat_set = {c.strip().lower() for c in categories if c.strip()}
@@ -419,6 +454,8 @@ async def hunt_username_async(
         checked = 0
         for coro in asyncio.as_completed(tasks):
             res = await coro
+            if high_only and res.get("found") and res.get("confidence") != "high":
+                res = {**res, "found": False, "filtered_low_confidence": True}
             raw_results.append(res)
             checked += 1
             if on_result is not None:
@@ -533,6 +570,8 @@ def hunt_username(
     categories: list[str] | None = None,
     concurrency: int = DEFAULT_CONCURRENCY,
     timeout: float = DEFAULT_TIMEOUT,
+    fast_only: bool = False,
+    high_only: bool = False,
 ) -> dict[str, Any]:
     """Synchronous entry point for Flask routes and scripts."""
     return asyncio.run(
@@ -541,6 +580,8 @@ def hunt_username(
             categories=categories,
             concurrency=concurrency,
             timeout=timeout,
+            fast_only=fast_only,
+            high_only=high_only,
         )
     )
 
@@ -551,10 +592,14 @@ def stream_username_hunt(
     concurrency: int = DEFAULT_CONCURRENCY,
     timeout: float = DEFAULT_TIMEOUT,
     sites: list[dict[str, Any]] | None = None,
+    fast_only: bool = False,
+    high_only: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Yield live hit & progress events as each site finishes, ending with full 'done' report."""
     clean_user = validate_username(username)
     catalog = sites if sites is not None else load_sites()
+    if fast_only:
+        catalog = [s for s in catalog if s.get("mode") == "json_api"]
     if categories:
         cat_set = {c.strip().lower() for c in categories if c.strip()}
         catalog = [s for s in catalog if s.get("category", "").lower() in cat_set]
@@ -590,6 +635,8 @@ def stream_username_hunt(
                     timeout=timeout,
                     sites=catalog,
                     on_result=_on_result,
+                    fast_only=False,
+                    high_only=high_only,
                 )
             )
             ev_queue.put({"type": "done", "result": report})
