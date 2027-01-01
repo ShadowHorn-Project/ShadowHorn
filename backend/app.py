@@ -2386,9 +2386,28 @@ def api_profiler_run():
     if not target:
         return jsonify({"error": "target is required"}), 400
     api_keys = get_saved_keys()
+
+    precomputed_username = None
+    if payload.get("reuse_recent_username"):
+        try:
+            cached = collections["Username Hunter"].find_one({"identifier": sanitize_identifier(target)})
+            if cached and isinstance(cached.get("data"), dict):
+                collected_at = cached.get("collected_at")
+                if not isinstance(collected_at, datetime.datetime) or (
+                    datetime.datetime.utcnow() - collected_at
+                ).total_seconds() <= 600:
+                    precomputed_username = cached["data"]
+        except Exception:
+            precomputed_username = None
+
     try:
         profile = asyncio.run(
-            run_unified_profile_async(target, secondary_hint=secondary_hint, api_keys=api_keys)
+            run_unified_profile_async(
+                target,
+                secondary_hint=secondary_hint,
+                api_keys=api_keys,
+                precomputed_username=precomputed_username,
+            )
         )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400

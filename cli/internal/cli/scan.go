@@ -342,7 +342,9 @@ func (a *App) cmdScan(ctx context.Context, args []string, forceProfile bool) err
 	fs.BoolVar(profileFlag, "p", forceProfile, "Run full Unified Target Profile")
 	hint := fs.String("hint", "", "Optional 2nd clue for unified profile (email or domain)")
 	categories := fs.String("categories", "", "Comma-separated categories for username hunt (e.g. Developer,Security)")
-	openGraph := fs.Bool("open", false, "Open the interactive Tree / Sub-Tree Entity Graph in your browser")
+	openGraph := fs.Bool("open", false, "Correlate discovered entities and open the full interactive Entity Graph Case in your browser")
+	correlateFlag := fs.Bool("correlate", false, "Chain cross-entity correlation (emails, domains, IPs, CVEs & relationships) after scan")
+	rawFlag := fs.Bool("raw", false, "Skip automatic cross-entity correlation on --open and open raw module graph")
 	asJSON := fs.Bool("json", false, "Print raw JSON output (for piping to jq/scripts)")
 	noColor := fs.Bool("no-color", false, "Disable ANSI colors and live spinner")
 	apiURL := fs.String("url", "", "ShadowHorn URL (default: config or http://127.0.0.1:8080)")
@@ -383,11 +385,12 @@ func (a *App) cmdScan(ctx context.Context, args []string, forceProfile bool) err
 		printCyberBanner(a.Out, st, a.Build.Version, cleanTarget, mode)
 	}
 
+	autoCorrelate := (*correlateFlag || *openGraph) && !*rawFlag && !*asJSON
 	switch mode {
 	case "profile":
 		return a.runProfileScan(ctx, client, baseURL, cleanTarget, *hint, *openGraph, *asJSON, st)
 	case "username":
-		return a.runUsernameScan(ctx, client, baseURL, cleanTarget, *categories, *openGraph, *asJSON, st)
+		return a.runUsernameScan(ctx, client, baseURL, cleanTarget, *categories, *openGraph, autoCorrelate, *asJSON, st)
 	case "email":
 		return a.runEmailScan(ctx, client, baseURL, cleanTarget, *openGraph, *asJSON, st)
 	case "domain":
@@ -535,7 +538,7 @@ func (c *apiClient) postSSE(ctx context.Context, path string, payload any, onEve
 	return resp.StatusCode, scanner.Err()
 }
 
-func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, username, categories string, openGraph, asJSON bool, st ansiStyle) error {
+func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, username, categories string, openGraph, autoCorrelate, asJSON bool, st ansiStyle) error {
 	payload := map[string]any{"username": username}
 	if strings.TrimSpace(categories) != "" {
 		var cats []string
@@ -621,27 +624,94 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 		}
 	}
 
-	// Boxed summary footer
-	fmt.Fprintf(a.Out, "\n  %s\n", st.dim("┌─ Scan Summary "+strings.Repeat("─", 72)))
-	fmt.Fprintf(a.Out, "  %s %s  %s / %v sites  %s  %s\n",
-		st.dim("│"),
-		st.gray(padRight("Found", 12)),
-		st.boldGreen(fmt.Sprintf("%v found", res["total_found"])),
-		res["total_checked"],
-		st.gray(fmt.Sprintf("(high-confidence: %v)", res["high_confidence_found"])),
-		st.gray(fmt.Sprintf("in %vs", res["elapsed_seconds"])),
-	)
+	graphURL := fmt.Sprintf("%s/node-visualization?recon=username&target=%s", baseURL, url.QueryEscape(username))
+	profileURL := ""
+	var correlatedProf map[string]any
 
-	if piv, ok := res["pivots"].(map[string]any); ok {
-		printBoxedList(a.Out, st, "Mined Emails", piv["emails"], st.boldYellow)
-		printBoxedList(a.Out, st, "Locations", piv["locations"], st.white)
-		printBoxedList(a.Out, st, "Websites", piv["websites"], st.cyan)
-		printBoxedList(a.Out, st, "Handles", piv["handles"], st.magenta)
+	// Chain cross-entity correlation (mined emails -> breaches/DNS -> domains -> IPs/ports/CVEs)
+	// reusing the just-completed username scan so we build a rich multi-layer Entity Graph Case!
+	if autoCorrelate {
+		csp := startSpinner(a.Err, st, "Correlating entities (mined emails, domains, IPs, CVEs & relationships)")
+		profResp, pStatus, pErr := c.postJSON(ctx, "/api/profiler/run", map[string]any{
+			"target":                username,
+			"reuse_recent_username": true,
+		})
+		if pErr == nil && pStatus == http.StatusOK {
+			if pObj, ok := profResp["profile"].(map[string]any); ok && pObj["id"] != nil {
+				correlatedProf = pObj
+				pid := fmt.Sprint(pObj["id"])
+				profileURL = fmt.Sprintf("%s/profiler?id=%s", baseURL, url.QueryEscape(pid))
+				if caseResp, cStatus, cErr := c.postJSON(ctx, "/api/profiler/profiles/"+url.PathEscape(pid)+"/create-case", nil); cErr == nil && (cStatus == http.StatusOK || cStatus == http.StatusCreated) {
+					if cObj, ok := caseResp["case"].(map[string]any); ok && cObj["id"] != nil {
+						graphURL = fmt.Sprintf("%s/node-visualization?case=%s", baseURL, url.QueryEscape(fmt.Sprint(cObj["id"])))
+					}
+				}
+			}
+		}
+		csp.Stop()
 	}
 
-	graphURL := fmt.Sprintf("%s/node-visualization?recon=username&target=%s", baseURL, url.QueryEscape(username))
-	fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldMagenta(padRight("Tree Graph", 12)), st.underline(graphURL))
-	fmt.Fprintf(a.Out, "  %s\n\n", st.dim("└"+strings.Repeat("─", 87)))
+	// Boxed summary footer
+	if correlatedProf != nil {
+		corr, _ := correlatedProf["correlation"].(map[string]any)
+		ent, _ := corr["entities"].(map[string]any)
+		graph, _ := correlatedProf["graph"].(map[string]any)
+		fmt.Fprintf(a.Out, "\n  %s\n", st.dim("┌─ Correlated Intelligence & Entity Graph "+strings.Repeat("─", 46)))
+		fmt.Fprintf(a.Out, "  %s %s  %s / %v sites  %s  %s\n",
+			st.dim("│"),
+			st.gray(padRight("Found", 12)),
+			st.boldGreen(fmt.Sprintf("%v found", res["total_found"])),
+			res["total_checked"],
+			st.gray(fmt.Sprintf("(high-confidence: %v)", res["high_confidence_found"])),
+			st.gray(fmt.Sprintf("in %vs", res["elapsed_seconds"])),
+		)
+		fmt.Fprintf(a.Out, "  %s %s  %s (%v/100)  %s  %v nodes · %v relationships\n",
+			st.dim("│"),
+			st.gray(padRight("Correlation", 12)),
+			st.sevBadge(fmt.Sprint(corr["risk_level"])),
+			corr["risk_score"],
+			st.dim("│"),
+			graph["node_count"],
+			graph["edge_count"],
+		)
+		printBoxedList(a.Out, st, "Emails", ent["emails"], st.boldYellow)
+		printBoxedList(a.Out, st, "Domains", ent["domains"], st.cyan)
+		printBoxedList(a.Out, st, "IPs", ent["ips"], st.white)
+		printBoxedList(a.Out, st, "Open Ports", ent["open_ports"], st.boldYellow)
+		printBoxedList(a.Out, st, "CVEs", ent["cves"], st.boldRed)
+		if piv, ok := res["pivots"].(map[string]any); ok {
+			printBoxedList(a.Out, st, "Locations", piv["locations"], st.white)
+		}
+		if brief, ok := correlatedProf["ai_assessment"].(string); ok && strings.TrimSpace(brief) != "" {
+			fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldMagenta(padRight("AI Brief", 12)), truncateStr(strings.TrimSpace(brief), 120))
+		}
+		if profileURL != "" {
+			fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldCyan(padRight("Profile UI", 12)), st.underline(profileURL))
+		}
+		fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldMagenta(padRight("Tree Graph", 12)), st.underline(graphURL))
+		fmt.Fprintf(a.Out, "  %s\n\n", st.dim("└"+strings.Repeat("─", 87)))
+	} else {
+		fmt.Fprintf(a.Out, "\n  %s\n", st.dim("┌─ Scan Summary "+strings.Repeat("─", 72)))
+		fmt.Fprintf(a.Out, "  %s %s  %s / %v sites  %s  %s\n",
+			st.dim("│"),
+			st.gray(padRight("Found", 12)),
+			st.boldGreen(fmt.Sprintf("%v found", res["total_found"])),
+			res["total_checked"],
+			st.gray(fmt.Sprintf("(high-confidence: %v)", res["high_confidence_found"])),
+			st.gray(fmt.Sprintf("in %vs", res["elapsed_seconds"])),
+		)
+
+		if piv, ok := res["pivots"].(map[string]any); ok {
+			printBoxedList(a.Out, st, "Mined Emails", piv["emails"], st.boldYellow)
+			printBoxedList(a.Out, st, "Locations", piv["locations"], st.white)
+			printBoxedList(a.Out, st, "Websites", piv["websites"], st.cyan)
+			printBoxedList(a.Out, st, "Handles", piv["handles"], st.magenta)
+		}
+
+		fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldMagenta(padRight("Tree Graph", 12)), st.underline(graphURL))
+		fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.gray(padRight("Next Step", 12)), st.silver(fmt.Sprintf("shadowhorn scan %s --correlate --open", username)))
+		fmt.Fprintf(a.Out, "  %s\n\n", st.dim("└"+strings.Repeat("─", 87)))
+	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}

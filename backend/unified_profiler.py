@@ -741,6 +741,7 @@ async def run_unified_profile_async(
     target: str,
     secondary_hint: str = "",
     api_keys: dict[str, Any] | None = None,
+    precomputed_username: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute end-to-end unified profiling, chaining, correlation, and graph construction."""
     clean_target, target_type = detect_profile_target(target)
@@ -772,7 +773,10 @@ async def run_unified_profile_async(
 
     # Stage 1: Primary Collection
     if target_type == "username":
-        username_report = await hunt_username_async(clean_target)
+        if isinstance(precomputed_username, dict) and precomputed_username.get("username"):
+            username_report = precomputed_username
+        else:
+            username_report = await hunt_username_async(clean_target)
         stages.append({
             "stage": "Username Footprinting",
             "target": clean_target,
