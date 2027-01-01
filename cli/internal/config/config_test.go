@@ -122,17 +122,19 @@ func TestConfigSetAndValidation(t *testing.T) {
 		t.Fatal("expected error for unknown key")
 	}
 
-	// 4-char lab password (e.g. "kali") should pass validation; <4 chars should fail
+	// Empty or short initial_password in config.json must never lock users out of CLI commands
 	cfg2, err := NewDefault()
 	if err != nil {
 		t.Fatalf("NewDefault: %v", err)
 	}
-	cfg2.InitialPassword = "kali"
-	if err := cfg2.Validate(); err != nil {
-		t.Fatalf("expected 4-char password to pass Validate(), got: %v", err)
+	for _, pw := range []string{"", "abc", "kali"} {
+		cfg2.InitialPassword = pw
+		if err := cfg2.Validate(); err != nil {
+			t.Fatalf("expected initial_password=%q to pass Validate(), got: %v", pw, err)
+		}
 	}
-	cfg2.InitialPassword = "abc"
+	cfg2.InitialPassword = "bad\nline"
 	if err := cfg2.Validate(); err == nil {
-		t.Fatal("expected <4-char password to fail Validate()")
+		t.Fatal("expected newline in initial_password to fail Validate()")
 	}
 }

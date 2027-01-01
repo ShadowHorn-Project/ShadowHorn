@@ -191,8 +191,8 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Username) == "" {
 		return errors.New("username cannot be empty")
 	}
-	if len(c.InitialPassword) < 4 {
-		return errors.New("initial_password must be at least 4 characters")
+	if strings.ContainsAny(c.InitialPassword, "\r\n") {
+		return errors.New("initial_password cannot contain newline characters")
 	}
 	if len(c.JWTSecret) < 32 {
 		return errors.New("jwt_secret must be at least 32 characters")
