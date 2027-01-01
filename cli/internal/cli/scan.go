@@ -433,38 +433,60 @@ func (a *App) printJSONOut(v any) error {
 	return enc.Encode(v)
 }
 
-func formatHitMetaHint(m map[string]any) string {
+func formatHitMetaHint(m map[string]any, username string) string {
 	meta, ok := m["metadata"].(map[string]any)
 	if !ok || len(meta) == 0 {
 		return ""
 	}
+	siteLow := strings.ToLower(strings.TrimSpace(fmt.Sprint(m["site"])))
+	userLow := strings.ToLower(strings.TrimSpace(username))
+
 	var parts []string
 	if name := strings.TrimSpace(fmt.Sprint(meta["display_name"])); name != "" && name != "<nil>" {
-		parts = append(parts, truncateStr(name, 26))
+		low := strings.ToLower(name)
+		// Drop noisy boilerplate titles like "torvalds - Twitch" or "Disqus Profile - torvalds"
+		noisy := low == userLow ||
+			strings.Contains(low, "profile") ||
+			strings.Contains(low, "pastebin") ||
+			strings.Contains(low, "community ::") ||
+			strings.Contains(low, "gists") ||
+			(siteLow != "" && strings.Contains(low, siteLow))
+		if !noisy {
+			parts = append(parts, padRight(name, 24))
+		}
 	}
 	if loc := strings.TrimSpace(fmt.Sprint(meta["location"])); loc != "" && loc != "<nil>" {
-		parts = append(parts, truncateStr(loc, 22))
+		parts = append(parts, strings.TrimSpace(padRight(loc, 20)))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return " · " + strings.Join(parts, " | ")
+	cleaned := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			cleaned = append(cleaned, t)
+		}
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	return "  · " + strings.Join(cleaned, " · ")
 }
 
-func printUsernameHitLine(out io.Writer, st ansiStyle, m map[string]any) {
+func printUsernameHitLine(out io.Writer, st ansiStyle, m map[string]any, username string) {
 	ver := fmt.Sprint(m["verification"])
 	conf := fmt.Sprint(m["confidence"])
-	site := truncateStr(fmt.Sprint(m["site"]), 19)
-	cat := truncateStr(fmt.Sprint(m["category"]), 11)
+	sitePad := padRight(fmt.Sprint(m["site"]), 20)
+	catPad := padRight(fmt.Sprint(m["category"]), 12)
 	profileURL := fmt.Sprint(m["url"])
-	hint := formatHitMetaHint(m)
+	hint := formatHitMetaHint(m, username)
 
-	fmt.Fprintf(out, "  %s %s %s %-19s %-11s %s%s\n",
+	fmt.Fprintf(out, "  %s  %s  %s  %s  %s  %s%s\n",
 		st.boldGreen("[+]"),
 		st.checkBadge(ver),
 		st.confBadge(conf),
-		st.white(site),
-		st.magenta(cat),
+		st.white(sitePad),
+		st.magenta(catPad),
 		st.cyan(profileURL),
 		st.gray(hint),
 	)
@@ -532,6 +554,7 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 
 	// Try live SSE streaming first so hits print in real time as each platform resolves.
 	if !asJSON {
+		printUsernameTableHeader(a.Out, st)
 		sp := startSpinner(a.Err, st, "Hunting platforms")
 		var streamErrMsg string
 		status, sErr := c.postSSE(ctx, "/api/osint/username-hunt/stream", payload, func(ev map[string]any) {
@@ -543,7 +566,7 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 			case "hit":
 				sp.Clear()
 				if prof, ok := ev["profile"].(map[string]any); ok {
-					printUsernameHitLine(a.Out, st, prof)
+					printUsernameHitLine(a.Out, st, prof, username)
 					streamedHits++
 				}
 				checked, _ := ev["checked"].(float64)
@@ -592,16 +615,17 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 			found, _ := res["found_profiles"].([]any)
 			for _, item := range found {
 				if m, ok := item.(map[string]any); ok {
-					printUsernameHitLine(a.Out, st, m)
+					printUsernameHitLine(a.Out, st, m, username)
 				}
 			}
 		}
 	}
 
-	// Summary footer
-	fmt.Fprintf(a.Out, "\n  %s\n", st.gray(strings.Repeat("─", 74)))
-	fmt.Fprintf(a.Out, "  %s  %s / %v sites  %s  %s\n",
-		st.boldCyan("SUMMARY"),
+	// Boxed summary footer
+	fmt.Fprintf(a.Out, "\n  %s\n", st.dim("┌─ Scan Summary "+strings.Repeat("─", 72)))
+	fmt.Fprintf(a.Out, "  %s %s  %s / %v sites  %s  %s\n",
+		st.dim("│"),
+		st.gray(padRight("Found", 12)),
 		st.boldGreen(fmt.Sprintf("%v found", res["total_found"])),
 		res["total_checked"],
 		st.gray(fmt.Sprintf("(high-confidence: %v)", res["high_confidence_found"])),
@@ -609,14 +633,15 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 	)
 
 	if piv, ok := res["pivots"].(map[string]any); ok {
-		printStyledList(a.Out, st, "Mined Emails", piv["emails"], st.boldYellow)
-		printStyledList(a.Out, st, "Locations   ", piv["locations"], st.white)
-		printStyledList(a.Out, st, "Websites    ", piv["websites"], st.cyan)
-		printStyledList(a.Out, st, "Handles     ", piv["handles"], st.magenta)
+		printBoxedList(a.Out, st, "Mined Emails", piv["emails"], st.boldYellow)
+		printBoxedList(a.Out, st, "Locations", piv["locations"], st.white)
+		printBoxedList(a.Out, st, "Websites", piv["websites"], st.cyan)
+		printBoxedList(a.Out, st, "Handles", piv["handles"], st.magenta)
 	}
 
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=username&target=%s", baseURL, url.QueryEscape(username))
-	fmt.Fprintf(a.Out, "  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
+	fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldMagenta(padRight("Tree Graph", 12)), st.underline(graphURL))
+	fmt.Fprintf(a.Out, "  %s\n\n", st.dim("└"+strings.Repeat("─", 87)))
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
 	}
@@ -816,6 +841,26 @@ func truncateStr(s string, max int) string {
 		return s[:max]
 	}
 	return s[:max-3] + "..."
+}
+
+func printBoxedList(out io.Writer, st ansiStyle, label string, raw any, valColor func(string) string) {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return
+	}
+	limit := len(items)
+	if limit > 8 {
+		limit = 8
+	}
+	parts := make([]string, 0, limit)
+	for i := 0; i < limit; i++ {
+		parts = append(parts, valColor(fmt.Sprint(items[i])))
+	}
+	suffix := ""
+	if len(items) > limit {
+		suffix = st.gray(fmt.Sprintf(" (+%d more)", len(items)-limit))
+	}
+	fmt.Fprintf(out, "  %s %s  %s%s\n", st.dim("│"), st.gray(padRight(label, 12)), strings.Join(parts, st.gray(", ")), suffix)
 }
 
 func printStyledList(out io.Writer, st ansiStyle, label string, raw any, valColor func(string) string) {

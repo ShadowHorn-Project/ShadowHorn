@@ -7,11 +7,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
-// ansiStyle provides clean, TTY-aware ANSI color formatting for ShadowHorn CLI.
-// Automatically disables colors when stdout is piped, NO_COLOR is set, or
-// --no-color is passed (keeping tests and piped scripts 100% clean).
+// ansiStyle provides crisp 256-color TTY-aware ANSI styling for ShadowHorn CLI.
+// Uses explicit 256-color codes so colors stay vibrant even on monochrome or
+// customized 16-color terminal themes, and disables automatically when piped,
+// under NO_COLOR, or with --no-color.
 type ansiStyle struct {
 	enabled bool
 }
@@ -41,26 +43,32 @@ func (s ansiStyle) wrap(code, text string) string {
 	return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
+// Explicit 256-color cyber palette (immune to 16-color terminal theme overrides).
 func (s ansiStyle) bold(t string) string        { return s.wrap("1", t) }
-func (s ansiStyle) dim(t string) string         { return s.wrap("2", t) }
-func (s ansiStyle) underline(t string) string   { return s.wrap("4", t) }
-func (s ansiStyle) red(t string) string         { return s.wrap("31", t) }
-func (s ansiStyle) boldRed(t string) string     { return s.wrap("1;31", t) }
-func (s ansiStyle) green(t string) string       { return s.wrap("32", t) }
-func (s ansiStyle) boldGreen(t string) string   { return s.wrap("1;32", t) }
-func (s ansiStyle) yellow(t string) string      { return s.wrap("33", t) }
-func (s ansiStyle) boldYellow(t string) string  { return s.wrap("1;33", t) }
-func (s ansiStyle) blue(t string) string        { return s.wrap("34", t) }
-func (s ansiStyle) boldBlue(t string) string    { return s.wrap("1;34", t) }
-func (s ansiStyle) magenta(t string) string     { return s.wrap("35", t) }
-func (s ansiStyle) boldMagenta(t string) string { return s.wrap("1;35", t) }
-func (s ansiStyle) cyan(t string) string        { return s.wrap("36", t) }
-func (s ansiStyle) boldCyan(t string) string    { return s.wrap("1;36", t) }
-func (s ansiStyle) white(t string) string       { return s.wrap("1;37", t) }
-func (s ansiStyle) gray(t string) string        { return s.wrap("90", t) }
+func (s ansiStyle) dim(t string) string         { return s.wrap("38;5;242", t) }
+func (s ansiStyle) underline(t string) string   { return s.wrap("4;38;5;45", t) }
+func (s ansiStyle) red(t string) string         { return s.wrap("38;5;203", t) }
+func (s ansiStyle) boldRed(t string) string     { return s.wrap("1;38;5;203", t) }
+func (s ansiStyle) green(t string) string       { return s.wrap("38;5;48", t) }
+func (s ansiStyle) boldGreen(t string) string   { return s.wrap("1;38;5;48", t) }
+func (s ansiStyle) yellow(t string) string      { return s.wrap("38;5;220", t) }
+func (s ansiStyle) boldYellow(t string) string  { return s.wrap("1;38;5;220", t) }
+func (s ansiStyle) blue(t string) string        { return s.wrap("38;5;75", t) }
+func (s ansiStyle) boldBlue(t string) string    { return s.wrap("1;38;5;75", t) }
+func (s ansiStyle) magenta(t string) string     { return s.wrap("38;5;141", t) }
+func (s ansiStyle) boldMagenta(t string) string { return s.wrap("1;38;5;141", t) }
+func (s ansiStyle) cyan(t string) string        { return s.wrap("38;5;45", t) }
+func (s ansiStyle) boldCyan(t string) string    { return s.wrap("1;38;5;51", t) }
+func (s ansiStyle) white(t string) string       { return s.wrap("1;38;5;255", t) }
+func (s ansiStyle) silver(t string) string      { return s.wrap("38;5;250", t) }
+func (s ansiStyle) gray(t string) string        { return s.wrap("38;5;244", t) }
 
 func (s ansiStyle) critBadge(t string) string {
-	return s.wrap("1;97;41", " "+t+" ")
+	return s.wrap("1;38;5;255;48;5;196", " "+t+" ")
+}
+
+func (s ansiStyle) pill(code, label string) string {
+	return s.wrap(code, label)
 }
 
 func (s ansiStyle) sevBadge(sev string) string {
@@ -83,39 +91,77 @@ func (s ansiStyle) sevBadge(sev string) string {
 
 func (s ansiStyle) checkBadge(verification string) string {
 	if verification == "json_api" {
-		return s.boldCyan("[API ]")
+		return s.pill("1;38;5;51", "API ")
 	}
-	return s.blue("[HTML]")
+	return s.pill("38;5;75", "HTML")
 }
 
 func (s ansiStyle) confBadge(conf string) string {
 	if strings.EqualFold(conf, "high") {
-		return s.boldGreen("[HIGH]")
+		return s.pill("1;38;5;48", "HIGH")
 	}
-	return s.yellow("[MED ]")
+	return s.pill("38;5;220", "MED ")
 }
 
-// printCyberBanner prints a compact, iconic ShadowHorn header for interactive scans.
+// padRight pads s to a fixed visible rune width BEFORE applying ANSI styling
+// so columns stay laser-aligned regardless of ANSI escape sequence byte length.
+func padRight(s string, width int) string {
+	r := []rune(s)
+	if len(r) > width {
+		if width <= 3 {
+			return string(r[:width])
+		}
+		return string(r[:width-1]) + "…"
+	}
+	if len(r) < width {
+		return s + strings.Repeat(" ", width-len(r))
+	}
+	return s
+}
+
+func visibleLen(s string) int {
+	return utf8.RuneCountInString(s)
+}
+
+// printCyberBanner prints a sharp, balanced ShadowHorn banner with target card.
 func printCyberBanner(w io.Writer, st ansiStyle, version, target, mode string) {
 	if version == "" {
 		version = "dev"
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  %s  %s %s\n",
-		st.boldCyan("┏┓┓ ┏┓┳┓┏┓┓ ┏┓ ┏┓┏┓┳┓┳┓"),
-		st.white("ShadowHorn"),
-		st.gray(version),
+		st.boldCyan("███████╗██╗  ██╗"),
+		st.white("SHADOWHORN"),
+		st.boldMagenta(version),
 	)
 	fmt.Fprintf(w, "  %s  %s\n",
-		st.cyan("┗┓┣┫┣┫┃┃┃┃┃┃┃┣━┫┃┃┣┳┛┃┃"),
-		st.gray("OSINT · Attack-Surface Recon · Threat Intel"),
+		st.cyan("██╔════╝██║  ██║"),
+		st.gray("OSINT · Attack-Surface Recon · Cyber Threat Intel"),
 	)
-	fmt.Fprintf(w, "  %s  %s %s  %s %s\n",
-		st.dim("┗┛┛┗┛┗┻┛┗┛┗┻┛┛ ┗┗┛┛┗┗┛┗"),
-		st.gray("target:"), st.white(target),
-		st.gray("mode:"), st.boldMagenta(strings.ToUpper(mode)),
+	fmt.Fprintf(w, "  %s  %s %s  %s  %s %s\n",
+		st.blue("███████╗███████║"),
+		st.gray("Target:"), st.white(target),
+		st.dim("│"),
+		st.gray("Mode:"), st.boldCyan(strings.ToUpper(mode)),
 	)
-	fmt.Fprintf(w, "  %s\n\n", st.gray(strings.Repeat("━", 74)))
+	fmt.Fprintf(w, "  %s  %s\n",
+		st.dim("╚══════╝╚═╝  ╚═╝"),
+		st.dim("github.com/ShadowHorn-Project/ShadowHorn"),
+	)
+	fmt.Fprintf(w, "  %s\n", st.dim(strings.Repeat("━", 88)))
+}
+
+// printUsernameTableHeader renders the aligned column header above live streaming hits.
+func printUsernameTableHeader(w io.Writer, st ansiStyle) {
+	fmt.Fprintf(w, "  %s  %s  %s  %s  %s  %s\n",
+		st.gray("HIT"),
+		st.gray("SRC "),
+		st.gray("CONF"),
+		st.gray(padRight("PLATFORM", 20)),
+		st.gray(padRight("CATEGORY", 12)),
+		st.gray("PROFILE URL"),
+	)
+	fmt.Fprintf(w, "  %s\n", st.dim(strings.Repeat("─", 88)))
 }
 
 // liveSpinner renders an animated progress bar / spinner on stderr when interactive.
@@ -209,11 +255,11 @@ func (sp *liveSpinner) loop() {
 			elapsed := time.Since(sp.started).Seconds()
 			var line string
 			if sp.total > 0 {
-				bar := renderProgressBar(sp.checked, sp.total, 20, sp.st)
+				bar := renderProgressBar(sp.checked, sp.total, 22, sp.st)
 				pct := int(float64(sp.checked) * 100.0 / float64(sp.total))
 				line = fmt.Sprintf("  %s %s %s %s  %s  %s",
 					frame,
-					sp.st.gray(sp.label),
+					sp.st.silver(sp.label),
 					bar,
 					sp.st.white(fmt.Sprintf("%3d%%", pct)),
 					sp.st.boldGreen(fmt.Sprintf("%d found", sp.found)),
@@ -222,7 +268,7 @@ func (sp *liveSpinner) loop() {
 			} else {
 				line = fmt.Sprintf("  %s %s  %s",
 					frame,
-					sp.st.gray(sp.label),
+					sp.st.silver(sp.label),
 					sp.st.gray(fmt.Sprintf("%.1fs", elapsed)),
 				)
 			}
@@ -244,5 +290,5 @@ func renderProgressBar(cur, total, width int, st ansiStyle) string {
 	if filled < 0 {
 		filled = 0
 	}
-	return st.gray("[") + st.boldCyan(strings.Repeat("█", filled)) + st.gray(strings.Repeat("░", width-filled)+"]")
+	return st.dim("[") + st.boldCyan(strings.Repeat("█", filled)) + st.dim(strings.Repeat("░", width-filled)+"]")
 }

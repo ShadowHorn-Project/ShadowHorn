@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -275,9 +276,25 @@ func TestCmdScanUsernameStreamsLiveHits(t *testing.T) {
 		t.Fatalf("streaming scan failed: %v", err)
 	}
 	got := out.String()
-	for _, want := range []string{"ShadowHorn", "[+]", "[API ]", "[HIGH]", "GitHub", "Portland, OR", "1 found", "Tree Graph"} {
+	for _, want := range []string{"SHADOWHORN", "[+]", "API ", "HIGH", "GitHub", "Portland, OR", "1 found", "Tree Graph"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("streaming scan output missing %q:\n%s", want, got)
 		}
+	}
+	// Verify fixed column alignment (URLs must align at the exact same column across varying platform lengths)
+	var buf bytes.Buffer
+	st := ansiStyle{enabled: true}
+	printUsernameTableHeader(&buf, st)
+	printUsernameHitLine(&buf, st, map[string]any{"site": "GitHub", "category": "Developer", "verification": "json_api", "confidence": "high", "url": "https://github.com/torvalds"}, "torvalds")
+	printUsernameHitLine(&buf, st, map[string]any{"site": "Freedesktop GitLab", "category": "Social", "verification": "html_meta", "confidence": "medium", "url": "https://gitlab.freedesktop.org/torvalds"}, "torvalds")
+	stripANSI := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) < 4 {
+		t.Fatalf("expected 4 lines, got %d", len(lines))
+	}
+	col1 := strings.Index(stripANSI.ReplaceAllString(lines[2], ""), "https://")
+	col2 := strings.Index(stripANSI.ReplaceAllString(lines[3], ""), "https://")
+	if col1 <= 0 || col1 != col2 {
+		t.Fatalf("URL columns misaligned under ANSI colors: col1=%d col2=%d\n%s", col1, col2, stripANSI.ReplaceAllString(buf.String(), ""))
 	}
 }
