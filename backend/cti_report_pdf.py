@@ -1,407 +1,457 @@
-"""CTI PDF Report Builder for ShadowHorn.
+"""Executive CTI PDF Report Builder for ShadowHorn.
 
-Renders professional dark-themed PDFs for:
+Renders publication-quality Dark or Print-Friendly Light PDFs for:
   1. Investigation reports (multi-IOC case reports)
   2. IOC deep-dive reports (single indicator analysis)
 
-Uses the same visual language as the OSINT report_pdf.py.
+Shares the executive layout, typography, severity bar charts, and zero-overflow
+monospace wrapping helpers in pdf_theme.py.
 """
 
-from reportlab.lib.pagesizes import letter
-from reportlab.lib import colors
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.units import inch
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_JUSTIFY
-from reportlab.platypus import (
-    BaseDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak,
-    Flowable, PageTemplate, Frame, KeepTogether,
-)
+from __future__ import annotations
+
+from datetime import datetime, timezone
 from io import BytesIO
-import re as _re
 
-# ─── Colour palette ──────────────────────────────────────────────────────────
-CYAN        = colors.HexColor("#00B4C8")
-BG_BLACK    = colors.HexColor("#000000")
-BG_DARK     = colors.HexColor("#0F1419")
-BG_CARD     = colors.HexColor("#1E2734")
-TEXT_WHITE   = colors.HexColor("#F0F4F7")
-TEXT_MUTED   = colors.HexColor("#8899AA")
-RED          = colors.HexColor("#FF5C5C")
-ORANGE       = colors.HexColor("#FFB84D")
-GREEN        = colors.HexColor("#4CAF50")
-PURPLE       = colors.HexColor("#A78BFA")
-YELLOW       = colors.HexColor("#FBBF24")
-ACCENT_INV   = colors.HexColor("#7C3AED")  # purple for investigations
-ACCENT_IOC   = CYAN
+from reportlab.lib.units import inch
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Frame,
+    KeepTogether,
+    PageBreak,
+    Paragraph,
+    Spacer,
+)
 
-W, H = letter
-MARGIN = 0.6 * inch
-CONTENT_W = W - 2 * MARGIN
-
-
-class _Bar(Flowable):
-    def __init__(self, width, height=2, color=CYAN):
-        Flowable.__init__(self)
-        self.width, self.height, self.color = width, height, color
-
-    def draw(self):
-        self.canv.setFillColor(self.color)
-        self.canv.rect(0, 0, self.width, self.height, fill=1, stroke=0)
-
-
-class _CTIPageBG(PageTemplate):
-    def __init__(self, accent=CYAN, footer_text="ShadowHorn CTI Report", *a, **kw):
-        self._accent = accent
-        self._footer = footer_text
-        super().__init__(*a, **kw)
-
-    def beforeDrawPage(self, canv, doc):
-        canv.saveState()
-        canv.setFillColor(BG_BLACK)
-        canv.rect(0, 0, W, H, fill=1, stroke=0)
-        canv.setFillColor(self._accent)
-        canv.rect(0, H - 4, W, 4, fill=1, stroke=0)
-        canv.setFillColor(TEXT_MUTED)
-        canv.setFont("Helvetica", 7)
-        canv.drawString(MARGIN, 0.35 * inch, self._footer)
-        canv.drawRightString(W - MARGIN, 0.35 * inch, f"Page {doc.page}")
-        canv.restoreState()
+from pdf_theme import (
+    CONTENT_W,
+    MARGIN,
+    PAGE_H,
+    PAGE_W,
+    AccentBar,
+    ExecutivePageTemplate,
+    SeverityBarChart,
+    build_cover_banner,
+    build_data_table,
+    build_kv_table,
+    build_metric_strip,
+    build_styles,
+    color_hex,
+    esc_xml,
+    generate_report_id,
+    get_palette,
+    safe_para,
+    section_block,
+    severity_color,
+)
 
 
-def _styles():
-    s = {}
-    s["Cover"] = ParagraphStyle("Cover", fontName="Helvetica-Bold", fontSize=28,
-                                 textColor=TEXT_WHITE, alignment=TA_CENTER, leading=34)
-    s["CoverSub"] = ParagraphStyle("CoverSub", fontName="Helvetica", fontSize=12,
-                                    textColor=TEXT_MUTED, alignment=TA_CENTER, leading=16)
-    s["Section"] = ParagraphStyle("Section", fontName="Helvetica-Bold", fontSize=16,
-                                   textColor=CYAN, spaceAfter=6, spaceBefore=14, leading=20)
-    s["SubSection"] = ParagraphStyle("SubSection", fontName="Helvetica-Bold", fontSize=12,
-                                      textColor=TEXT_WHITE, spaceAfter=4, spaceBefore=8, leading=15)
-    s["Body"] = ParagraphStyle("Body", fontName="Helvetica", fontSize=9, textColor=TEXT_WHITE,
-                                alignment=TA_JUSTIFY, leading=13, spaceAfter=4)
-    s["BodyMuted"] = ParagraphStyle("BodyMuted", fontName="Helvetica", fontSize=8,
-                                     textColor=TEXT_MUTED, leading=11, spaceAfter=2)
-    s["Bullet"] = ParagraphStyle("Bullet", fontName="Helvetica", fontSize=9,
-                                  textColor=TEXT_WHITE, leading=13, leftIndent=14,
-                                  bulletIndent=0, spaceAfter=3)
-    return s
+def _overall_severity_from_score(score: int | float) -> str:
+    s = float(score or 0)
+    if s >= 80:
+        return "critical"
+    if s >= 60:
+        return "high"
+    if s >= 35:
+        return "medium"
+    if s > 0:
+        return "low"
+    return "clean"
 
 
-_GRID = TableStyle([
-    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A2332")),
-    ("TEXTCOLOR", (0, 0), (-1, 0), CYAN),
-    ("TEXTCOLOR", (0, 1), (-1, -1), TEXT_WHITE),
-    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-    ("FONTSIZE", (0, 0), (-1, -1), 8),
-    ("BACKGROUND", (0, 1), (-1, -1), BG_CARD),
-    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#2A3544")),
-    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-    ("TOPPADDING", (0, 0), (-1, -1), 4),
-    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-])
+def build_investigation_report_pdf(
+    report: dict, theme: str = "dark", tlp: str = "TLP:AMBER"
+) -> bytes:
+    """Build a multi-IOC CTI Investigation PDF in 'dark' or 'light' theme."""
+    meta = report.get("meta", {}) or {}
+    stats = report.get("stats", {}) or {}
+    inv_name = meta.get("investigation_name") or "Investigation Report"
+    tlp_label = (tlp or meta.get("tlp") or "TLP:AMBER").upper()
+    max_score = stats.get("max_score", 0) or 0
+    avg_score = stats.get("avg_score", 0) or 0
+    overall_sev = _overall_severity_from_score(max_score)
 
-_KV_STYLE = TableStyle([
-    ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#1A2332")),
-    ("BACKGROUND", (1, 0), (1, -1), BG_CARD),
-    ("TEXTCOLOR", (0, 0), (0, -1), CYAN),
-    ("TEXTCOLOR", (1, 0), (1, -1), TEXT_WHITE),
-    ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
-    ("FONTSIZE", (0, 0), (-1, -1), 9),
-    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#2A3544")),
-    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-    ("TOPPADDING", (0, 0), (-1, -1), 4),
-    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-])
+    accent_hex = "#7C3AED" if theme != "light" else "#4C1D95"
+    palette = get_palette(theme=theme, accent=accent_hex)
+    S = build_styles(palette)
+    report_id = generate_report_id(f"cti-inv:{inv_name}", prefix="SH-CTI")
+    gen_at = str(meta.get("generated_at") or datetime.now(timezone.utc).isoformat())[:19].replace("T", " ")
 
-
-def _esc(text):
-    if not text:
-        return ""
-    text = str(text)
-    for old, new in [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;")]:
-        text = text.replace(old, new)
-    return text
-
-
-def _para(text, style):
-    return Paragraph(_esc(text), style)
-
-
-def _kv_table(pairs, col_widths=None):
-    if not col_widths:
-        col_widths = [1.8 * inch, CONTENT_W - 1.8 * inch]
-    rows = [[Paragraph(_esc(str(k)), ParagraphStyle("K", fontName="Helvetica-Bold",
-             fontSize=9, textColor=CYAN)),
-             Paragraph(_esc(str(v)), ParagraphStyle("V", fontName="Helvetica",
-             fontSize=9, textColor=TEXT_WHITE))]
-            for k, v in pairs]
-    t = Table(rows, colWidths=col_widths)
-    t.setStyle(_KV_STYLE)
-    return t
-
-
-def _severity_color(sev):
-    sev = (sev or "").lower()
-    return {"critical": RED, "high": ORANGE, "medium": YELLOW,
-            "low": GREEN, "clean": GREEN}.get(sev, TEXT_MUTED)
-
-
-# ───────────────────────────────────────────────────────────────────────────
-# Investigation Report PDF
-# ───────────────────────────────────────────────────────────────────────────
-
-def build_investigation_report_pdf(report: dict) -> bytes:
     buf = BytesIO()
-    st = _styles()
-    meta = report.get("meta", {})
-    stats = report.get("stats", {})
-    inv_name = meta.get("investigation_name", "Investigation Report")
-
-    frame = Frame(MARGIN, MARGIN, CONTENT_W, H - 2 * MARGIN, id="main")
-    page_tmpl = _CTIPageBG(
-        accent=ACCENT_INV,
-        footer_text=f"ShadowHorn CTI — {inv_name}",
-        id="cti_inv", frames=[frame],
+    frame = Frame(
+        MARGIN,
+        MARGIN + 0.05 * inch,
+        CONTENT_W,
+        PAGE_H - 2 * MARGIN - 0.25 * inch,
+        id="main",
     )
-    doc = BaseDocTemplate(buf, pagesize=letter,
-                          leftMargin=MARGIN, rightMargin=MARGIN,
-                          topMargin=MARGIN, bottomMargin=MARGIN)
-    doc.addPageTemplates([page_tmpl])
+    tmpl = ExecutivePageTemplate(
+        palette=palette,
+        header_title=f"CTI Investigation — {inv_name}",
+        footer_left=f"ShadowHorn CTI  •  {tlp_label}  •  {report_id}",
+        tlp=tlp_label,
+        report_id=report_id,
+        id="cti_inv",
+        frames=[frame],
+    )
+    doc = BaseDocTemplate(
+        buf,
+        pagesize=(PAGE_W, PAGE_H),
+        leftMargin=MARGIN,
+        rightMargin=MARGIN,
+        topMargin=MARGIN + 0.15 * inch,
+        bottomMargin=MARGIN + 0.1 * inch,
+    )
+    doc.addPageTemplates([tmpl])
 
     story = []
 
-    # Cover
-    story.append(Spacer(1, 2.2 * inch))
-    story.append(_para("THREAT INTELLIGENCE", st["Cover"]))
-    story.append(_para("INVESTIGATION REPORT", st["Cover"]))
-    story.append(Spacer(1, 0.3 * inch))
-    story.append(_Bar(CONTENT_W, 3, ACCENT_INV))
-    story.append(Spacer(1, 0.3 * inch))
-    story.append(_para(inv_name, st["CoverSub"]))
-    story.append(_para(f"Generated: {meta.get('generated_at', 'N/A')[:19]}", st["CoverSub"]))
-    if meta.get("description"):
-        story.append(Spacer(1, 0.15 * inch))
-        story.append(_para(meta["description"], st["CoverSub"]))
-    if meta.get("tags"):
-        story.append(_para(f"Tags: {', '.join(meta['tags'])}", st["CoverSub"]))
-    story.append(PageBreak())
+    # ── Cover Banner & Executive Summary (Page 1) ─────────────────────────
+    story.append(Spacer(1, 0.15 * inch))
+    story.append(
+        build_cover_banner(
+            title=inv_name,
+            subtitle=meta.get("description") or "Multi-IOC Threat Intelligence Investigation Brief",
+            report_type="CTI Investigation Report",
+            report_id=report_id,
+            tlp=tlp_label,
+            risk_label=overall_sev,
+            risk_score=f"{max_score}/100 Peak",
+            palette=palette,
+            styles=S,
+        )
+    )
+    story.append(Spacer(1, 0.18 * inch))
 
-    # Executive Summary
-    story.append(_para("Executive Summary", st["Section"]))
-    story.append(_Bar(CONTENT_W, 1.5, ACCENT_INV))
-    story.append(Spacer(1, 6))
-    story.append(_para(report.get("executive_summary", "N/A"), st["Body"]))
-    story.append(Spacer(1, 10))
+    meta_rows = [
+        ("Report ID", report_id),
+        ("Generated (UTC)", gen_at),
+        ("Classification", tlp_label),
+        ("Investigation Status", str(meta.get("status", "active")).upper()),
+        ("Intelligence Sources", ", ".join(stats.get("sources_used", [])) or "N/A"),
+        ("Tags", ", ".join(meta.get("tags", [])) if meta.get("tags") else None),
+    ]
+    kv = build_kv_table(meta_rows, S, palette, mono_keys={"Report ID"})
+    if kv:
+        story.append(kv)
+        story.append(Spacer(1, 0.16 * inch))
 
-    # Key Metrics
-    story.append(_para("Key Metrics", st["Section"]))
-    story.append(_Bar(CONTENT_W, 1.5, ACCENT_INV))
-    story.append(Spacer(1, 6))
-    story.append(_kv_table([
-        ("Total IOCs", stats.get("total_iocs", 0)),
-        ("Average Score", f"{stats.get('avg_score', 0)}/100"),
-        ("Maximum Score", f"{stats.get('max_score', 0)}/100"),
-        ("Sources Used", ", ".join(stats.get("sources_used", []))),
-        ("Status", meta.get("status", "active").upper()),
-    ]))
-    story.append(Spacer(1, 10))
+    story.append(
+        section_block(
+            "1. EXECUTIVE SUMMARY",
+            palette,
+            S,
+            [safe_para(report.get("executive_summary", "N/A"), S["Body"])],
+        )
+    )
+    story.append(Spacer(1, 0.14 * inch))
 
-    # Severity Distribution
-    sev_dist = stats.get("severity_distribution", {})
-    if sev_dist:
-        story.append(_para("Severity Distribution", st["SubSection"]))
-        rows = [["Severity", "Count"]]
-        for sev_name in ("critical", "high", "medium", "low", "clean"):
-            count = sev_dist.get(sev_name, 0)
-            if count:
-                rows.append([sev_name.upper(), str(count)])
-        if len(rows) > 1:
-            t = Table(rows, colWidths=[2 * inch, 2 * inch])
-            t.setStyle(_GRID)
-            story.append(t)
-            story.append(Spacer(1, 10))
+    # ── KPI Strip & Visual Severity Bar ───────────────────────────────────
+    sev_dist = stats.get("severity_distribution", {}) or {}
+    type_dist = stats.get("type_distribution", {}) or {}
+    kpi_items = [
+        (str(stats.get("total_iocs", 0)), "Total IOCs"),
+        (f"{max_score}/100", "Peak Threat"),
+        (f"{avg_score}/100", "Avg Score"),
+        (str(sev_dist.get("critical", 0) + sev_dist.get("high", 0)), "Crit / High"),
+        (str(len(stats.get("sources_used", []))), "Intel Feeds"),
+    ]
+    lead_metrics = [
+        build_metric_strip(kpi_items, S, palette),
+        Spacer(1, 10),
+        SeverityBarChart(sev_dist, palette),
+    ]
+    story.append(section_block("2. SEVERITY & EXPOSURE OVERVIEW", palette, S, lead_metrics))
 
-    # Type Distribution
-    type_dist = stats.get("type_distribution", {})
     if type_dist:
-        story.append(_para("IOC Type Distribution", st["SubSection"]))
-        rows = [["Type", "Count"]]
-        for ttype, tcount in sorted(type_dist.items(), key=lambda x: -x[1]):
-            rows.append([ttype.upper(), str(tcount)])
-        t = Table(rows, colWidths=[2 * inch, 2 * inch])
-        t.setStyle(_GRID)
-        story.append(t)
-        story.append(Spacer(1, 10))
+        type_rows = [
+            [ttype.upper(), str(tcount)]
+            for ttype, tcount in sorted(type_dist.items(), key=lambda x: -x[1])
+        ]
+        story.append(Spacer(1, 8))
+        story.append(
+            KeepTogether([
+                Paragraph("Entity / IOC Type Matrix", S["SubSection"]),
+                build_data_table(
+                    ["Indicator Type", "Count"],
+                    type_rows,
+                    [CONTENT_W * 0.65, CONTENT_W * 0.35],
+                    S,
+                    palette,
+                    mono_cols={0},
+                ),
+            ])
+        )
 
-    # Top Threats
-    top_threats = report.get("top_threats", [])
+    # ── Top Threats Table (zero-overflow wrapped IOCs) ────────────────────
+    top_threats = report.get("top_threats", []) or []
     if top_threats:
         story.append(PageBreak())
-        story.append(_para("Top Threats", st["Section"]))
-        story.append(_Bar(CONTENT_W, 1.5, RED))
-        story.append(Spacer(1, 6))
-        rows = [["IOC", "Type", "Score", "Severity"]]
-        for tt in top_threats[:10]:
+        rows = []
+        for tt in top_threats[:20]:
+            sev = str(tt.get("severity", "unknown"))
+            sc_hex = color_hex(severity_color(sev, palette))
             rows.append([
-                _esc(tt.get("ioc", "?"))[:50],
-                tt.get("ioc_type", "?"),
-                str(tt.get("score", 0)),
-                tt.get("severity", "?").upper(),
+                str(tt.get("ioc", "?")),
+                str(tt.get("ioc_type", "?")).upper(),
+                f"{tt.get('score', 0)}/100",
+                Paragraph(f'<font color="{sc_hex}"><b>{esc_xml(sev.upper())}</b></font>', S["BodySmall"]),
             ])
-        t = Table(rows, colWidths=[2.6 * inch, 1 * inch, 0.8 * inch, 1 * inch])
-        t.setStyle(_GRID)
+        t = build_data_table(
+            ["Indicator (IOC)", "Type", "Score", "Severity"],
+            rows,
+            [CONTENT_W - 2.6 * inch, 0.85 * inch, 0.8 * inch, 0.95 * inch],
+            S,
+            palette,
+            mono_cols={0, 1},
+        )
+        story.append(section_block("3. TOP EXPOSED ASSETS & THREATS", palette, S, accent=palette["critical"]))
         story.append(t)
-        story.append(Spacer(1, 10))
+        story.append(Spacer(1, 0.14 * inch))
 
-    # Detailed Findings
-    detailed = report.get("detailed_findings", [])
+    # ── Detailed Findings (KeepTogether per IOC) ──────────────────────────
+    detailed = report.get("detailed_findings", []) or []
     if detailed:
-        story.append(PageBreak())
-        story.append(_para("Detailed Findings", st["Section"]))
-        story.append(_Bar(CONTENT_W, 1.5, ACCENT_INV))
-        story.append(Spacer(1, 6))
-
-        for idx, finding in enumerate(detailed[:20]):
-            sev = finding.get("severity", "unknown")
-            ioc_label = f"{finding.get('ioc', '?')} ({finding.get('ioc_type', '?')})"
-            story.append(_para(f"{idx+1}. {ioc_label} — Score: {finding.get('score', 0)}/100 [{sev.upper()}]",
-                               st["SubSection"]))
-            for sf in finding.get("source_findings", []):
+        story.append(section_block("4. DETAILED IOC FINDINGS", palette, S))
+        for idx, finding in enumerate(detailed[:25], 1):
+            sev = str(finding.get("severity", "unknown"))
+            sc_hex = color_hex(severity_color(sev, palette))
+            ioc_str = str(finding.get("ioc", "?"))
+            ioc_t = str(finding.get("ioc_type", "?")).upper()
+            block = [
+                Paragraph(
+                    f'{idx}. <font name="Courier">{esc_xml(ioc_str)}</font> '
+                    f'({esc_xml(ioc_t)}) — Score: <b>{finding.get("score", 0)}/100</b> '
+                    f'<font color="{sc_hex}"><b>[{esc_xml(sev.upper())}]</b></font>',
+                    S["SubSection"],
+                )
+            ]
+            for sf in finding.get("source_findings", []) or []:
                 src = sf.get("source", "Unknown")
-                details = ", ".join(f"{k}: {v}" for k, v in sf.items()
-                                    if k != "source" and v and v != "N/A" and v != [] and v != 0)
+                details = ", ".join(
+                    f"{k}: {v}"
+                    for k, v in sf.items()
+                    if k != "source" and v and v != "N/A" and v != [] and v != 0
+                )
                 if details:
-                    story.append(Paragraph(f"&bull; <b>{_esc(src)}</b>: {_esc(details[:300])}",
-                                           st["Bullet"]))
-            story.append(Spacer(1, 6))
+                    block.append(
+                        Paragraph(
+                            f"&bull; <b>{esc_xml(src)}</b>: {esc_xml(details[:380])}",
+                            S["Bullet"],
+                        )
+                    )
+            block.append(Spacer(1, 6))
+            story.append(KeepTogether(block))
 
-    # Recommendations
-    recs = report.get("recommendations", [])
+    # ── Recommendations ───────────────────────────────────────────────────
+    recs = report.get("recommendations", []) or []
     if recs:
-        story.append(PageBreak())
-        story.append(_para("Recommendations", st["Section"]))
-        story.append(_Bar(CONTENT_W, 1.5, GREEN))
-        story.append(Spacer(1, 6))
-        for r in recs:
-            story.append(Paragraph(f"&bull; {_esc(r)}", st["Bullet"]))
-        story.append(Spacer(1, 10))
+        rec_items = [Paragraph(f"&bull; {esc_xml(r)}", S["Bullet"]) for r in recs]
+        story.append(
+            section_block(
+                "5. RECOMMENDED REMEDIATION",
+                palette,
+                S,
+                rec_items[:5],
+                accent=palette["clean"],
+            )
+        )
+        story.extend(rec_items[5:])
+
+    story.append(Spacer(1, 0.2 * inch))
+    story.append(
+        KeepTogether([
+            AccentBar(CONTENT_W, 1.5, palette["accent"]),
+            Spacer(1, 6),
+            Paragraph(
+                f"End of CTI Investigation Report  •  {report_id}  •  {tlp_label}",
+                S["MetricLbl"],
+            ),
+        ])
+    )
 
     doc.build(story)
     return buf.getvalue()
 
 
-# ───────────────────────────────────────────────────────────────────────────
-# IOC Deep-Dive Report PDF
-# ───────────────────────────────────────────────────────────────────────────
+def build_ioc_report_pdf(
+    report: dict, theme: str = "dark", tlp: str = "TLP:AMBER"
+) -> bytes:
+    """Build a single-IOC Deep-Dive PDF in 'dark' or 'light' theme."""
+    meta = report.get("meta", {}) or {}
+    ioc_value = str(meta.get("ioc") or "Unknown IOC")
+    ioc_type = str(meta.get("ioc_type") or "unknown")
+    score = report.get("threat_score", 0) or 0
+    severity = str(report.get("severity") or _overall_severity_from_score(score))
+    tlp_label = (tlp or meta.get("tlp") or "TLP:AMBER").upper()
 
-def build_ioc_report_pdf(report: dict) -> bytes:
+    accent_hex = "#00B4C8" if theme != "light" else "#0F4C81"
+    palette = get_palette(theme=theme, accent=accent_hex)
+    S = build_styles(palette)
+    report_id = generate_report_id(f"cti-ioc:{ioc_value}", prefix="SH-IOC")
+    gen_at = str(meta.get("generated_at") or datetime.now(timezone.utc).isoformat())[:19].replace("T", " ")
+
     buf = BytesIO()
-    st = _styles()
-    meta = report.get("meta", {})
-    ioc_value = meta.get("ioc", "Unknown IOC")
-    ioc_type = meta.get("ioc_type", "unknown")
-
-    frame = Frame(MARGIN, MARGIN, CONTENT_W, H - 2 * MARGIN, id="main")
-    page_tmpl = _CTIPageBG(
-        accent=ACCENT_IOC,
-        footer_text=f"ShadowHorn CTI — IOC: {ioc_value[:40]}",
-        id="cti_ioc", frames=[frame],
+    frame = Frame(
+        MARGIN,
+        MARGIN + 0.05 * inch,
+        CONTENT_W,
+        PAGE_H - 2 * MARGIN - 0.25 * inch,
+        id="main",
     )
-    doc = BaseDocTemplate(buf, pagesize=letter,
-                          leftMargin=MARGIN, rightMargin=MARGIN,
-                          topMargin=MARGIN, bottomMargin=MARGIN)
-    doc.addPageTemplates([page_tmpl])
+    tmpl = ExecutivePageTemplate(
+        palette=palette,
+        header_title=f"IOC Analysis — {ioc_value[:48]}",
+        footer_left=f"ShadowHorn CTI  •  {tlp_label}  •  {report_id}",
+        tlp=tlp_label,
+        report_id=report_id,
+        id="cti_ioc",
+        frames=[frame],
+    )
+    doc = BaseDocTemplate(
+        buf,
+        pagesize=(PAGE_W, PAGE_H),
+        leftMargin=MARGIN,
+        rightMargin=MARGIN,
+        topMargin=MARGIN + 0.15 * inch,
+        bottomMargin=MARGIN + 0.1 * inch,
+    )
+    doc.addPageTemplates([tmpl])
 
     story = []
 
-    # Cover
-    story.append(Spacer(1, 2.2 * inch))
-    story.append(_para("IOC DEEP-DIVE", st["Cover"]))
-    story.append(_para("ANALYSIS REPORT", st["Cover"]))
-    story.append(Spacer(1, 0.3 * inch))
-    story.append(_Bar(CONTENT_W, 3, ACCENT_IOC))
-    story.append(Spacer(1, 0.3 * inch))
-    story.append(_para(ioc_value, st["CoverSub"]))
-    story.append(_para(f"Type: {ioc_type.upper()} | Generated: {meta.get('generated_at', 'N/A')[:19]}", st["CoverSub"]))
-    story.append(PageBreak())
+    # ── Cover Banner & Assessment (Page 1) ────────────────────────────────
+    story.append(Spacer(1, 0.15 * inch))
+    display_title = ioc_value if len(ioc_value) <= 38 else f"{ioc_value[:35]}..."
+    story.append(
+        build_cover_banner(
+            title=display_title,
+            subtitle=f"Single-Indicator Deep-Dive Analysis  •  Type: {ioc_type.upper()}",
+            report_type="IOC Deep-Dive Report",
+            report_id=report_id,
+            tlp=tlp_label,
+            risk_label=severity,
+            risk_score=f"{score}/100",
+            palette=palette,
+            styles=S,
+        )
+    )
+    story.append(Spacer(1, 0.18 * inch))
 
-    # Executive Summary
-    story.append(_para("Executive Summary", st["Section"]))
-    story.append(_Bar(CONTENT_W, 1.5, ACCENT_IOC))
-    story.append(Spacer(1, 6))
-    story.append(_para(report.get("executive_summary", "N/A"), st["Body"]))
-    story.append(Spacer(1, 10))
+    kv = build_kv_table(
+        [
+            ("Report ID", report_id),
+            ("Full Indicator", ioc_value),
+            ("Indicator Type", ioc_type.upper()),
+            ("Threat Score", f"{score}/100 ({severity.upper()})"),
+            ("Generated (UTC)", gen_at),
+            ("Classification", tlp_label),
+        ],
+        S,
+        palette,
+        mono_keys={"Report ID", "Full Indicator"},
+    )
+    if kv:
+        story.append(kv)
+        story.append(Spacer(1, 0.16 * inch))
 
-    # Threat Score
-    score = report.get("threat_score", 0)
-    severity = report.get("severity", "unknown")
-    story.append(_para("Threat Assessment", st["Section"]))
-    story.append(_Bar(CONTENT_W, 1.5, _severity_color(severity)))
-    story.append(Spacer(1, 6))
-    story.append(_kv_table([
-        ("Overall Score", f"{score}/100"),
-        ("Severity", severity.upper()),
-        ("IOC Type", ioc_type.upper()),
-        ("IOC Value", ioc_value),
-    ]))
-    story.append(Spacer(1, 10))
+    story.append(
+        section_block(
+            "1. EXECUTIVE SUMMARY",
+            palette,
+            S,
+            [safe_para(report.get("executive_summary", "N/A"), S["Body"])],
+        )
+    )
+    story.append(Spacer(1, 0.12 * inch))
 
-    # Score Breakdown
-    breakdown = report.get("score_breakdown", {})
+    # ── Score Breakdown ───────────────────────────────────────────────────
+    breakdown = report.get("score_breakdown", {}) or {}
     if breakdown:
-        story.append(_para("Score Breakdown by Source", st["SubSection"]))
-        rows = [["Source", "Score"]]
-        for src, val in sorted(breakdown.items(), key=lambda x: -(x[1] if isinstance(x[1], (int, float)) else 0)):
-            rows.append([src, str(val)])
-        t = Table(rows, colWidths=[3 * inch, 1.5 * inch])
-        t.setStyle(_GRID)
-        story.append(t)
-        story.append(Spacer(1, 10))
+        rows = [
+            [src, str(val)]
+            for src, val in sorted(
+                breakdown.items(),
+                key=lambda x: -(x[1] if isinstance(x[1], (int, float)) else 0),
+            )
+        ]
+        bt = build_data_table(
+            ["Intelligence Source", "Contribution / Score"],
+            rows,
+            [CONTENT_W * 0.65, CONTENT_W * 0.35],
+            S,
+            palette,
+            mono_cols={1},
+        )
+        story.append(section_block("2. SCORE BREAKDOWN BY SOURCE", palette, S))
+        story.append(bt)
+        story.append(Spacer(1, 0.14 * inch))
 
-    # Key Findings
-    key_findings = report.get("key_findings", [])
+    # ── Key Findings ──────────────────────────────────────────────────────
+    key_findings = report.get("key_findings", []) or []
     if key_findings:
-        story.append(_para("Key Findings", st["Section"]))
-        story.append(_Bar(CONTENT_W, 1.5, ORANGE))
-        story.append(Spacer(1, 6))
-        for kf in key_findings:
-            story.append(Paragraph(f"&bull; {_esc(kf)}", st["Bullet"]))
-        story.append(Spacer(1, 10))
+        kf_items = [Paragraph(f"&bull; {esc_xml(kf)}", S["Bullet"]) for kf in key_findings]
+        story.append(
+            section_block(
+                "3. KEY FINDINGS",
+                palette,
+                S,
+                kf_items[:5],
+                accent=severity_color(severity, palette),
+            )
+        )
+        story.extend(kf_items[5:])
+        story.append(Spacer(1, 0.14 * inch))
 
-    # Source Analysis
-    source_findings = report.get("source_findings", [])
+    # ── Source-by-Source Analysis ─────────────────────────────────────────
+    source_findings = report.get("source_findings", []) or []
     if source_findings:
-        story.append(PageBreak())
-        story.append(_para("Source-by-Source Analysis", st["Section"]))
-        story.append(_Bar(CONTENT_W, 1.5, ACCENT_IOC))
-        story.append(Spacer(1, 6))
-
+        story.append(section_block("4. SOURCE-BY-SOURCE TELEMETRY", palette, S))
         for sf in source_findings:
-            src = sf.get("source", "Unknown")
-            story.append(_para(src, st["SubSection"]))
-            pairs = [(k, str(v)) for k, v in sf.items()
-                     if k != "source" and v and v != "N/A" and v != [] and v != 0]
+            src = str(sf.get("source", "Unknown"))
+            pairs = [
+                (k, str(v))
+                for k, v in sf.items()
+                if k != "source" and v and v != "N/A" and v != [] and v != 0
+            ]
             if pairs:
-                story.append(_kv_table(pairs))
+                tbl = build_kv_table(pairs, S, palette)
+                story.append(KeepTogether([Paragraph(esc_xml(src), S["SubSection"]), tbl, Spacer(1, 8)]))
             else:
-                story.append(_para("No significant data from this source.", st["BodyMuted"]))
-            story.append(Spacer(1, 8))
+                story.append(
+                    KeepTogether([
+                        Paragraph(esc_xml(src), S["SubSection"]),
+                        safe_para("No significant findings reported by this source.", S["Muted"]),
+                        Spacer(1, 6),
+                    ])
+                )
 
-    # Recommendations
-    recs = report.get("recommendations", [])
+    # ── Recommendations ───────────────────────────────────────────────────
+    recs = report.get("recommendations", []) or []
     if recs:
-        story.append(PageBreak())
-        story.append(_para("Recommendations", st["Section"]))
-        story.append(_Bar(CONTENT_W, 1.5, GREEN))
-        story.append(Spacer(1, 6))
-        for r in recs:
-            story.append(Paragraph(f"&bull; {_esc(r)}", st["Bullet"]))
-        story.append(Spacer(1, 10))
+        rec_items = [Paragraph(f"&bull; {esc_xml(r)}", S["Bullet"]) for r in recs]
+        story.append(
+            section_block(
+                "5. RECOMMENDED ACTIONS",
+                palette,
+                S,
+                rec_items[:5],
+                accent=palette["clean"],
+            )
+        )
+        story.extend(rec_items[5:])
+
+    story.append(Spacer(1, 0.2 * inch))
+    story.append(
+        KeepTogether([
+            AccentBar(CONTENT_W, 1.5, palette["accent"]),
+            Spacer(1, 6),
+            Paragraph(
+                f"End of IOC Deep-Dive Report  •  {report_id}  •  {tlp_label}",
+                S["MetricLbl"],
+            ),
+        ])
+    )
 
     doc.build(story)
     return buf.getvalue()

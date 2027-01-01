@@ -324,9 +324,11 @@ def render_case_markdown(case_doc: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def render_case_html(case_doc: dict[str, Any]) -> str:
+def render_case_html(case_doc: dict[str, Any], theme: str = "light", tlp: str = "TLP:AMBER") -> str:
     """Render an XSS-safe, print-to-PDF-ready standalone HTML intelligence report."""
     esc = lambda v: html.escape(str(v or ""), quote=True)
+    initial_dark = str(theme or "light").strip().lower() == "dark"
+    tlp_label = esc((tlp or case_doc.get("tlp") or "TLP:AMBER").upper())
 
     title = esc(case_doc.get("title") or "Untitled Investigation")
     case_id = esc(case_doc.get("id") or "")
@@ -412,58 +414,69 @@ def render_case_html(case_doc: dict[str, Any]) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>ShadowHorn Case Report — {title}</title>
 <style>
-  :root {{ --border: #e4e4e7; --text: #18181b; --muted: #71717a; --bg-subtle: #fafafa; }}
+  :root {{ --bg: #ffffff; --border: #e4e4e7; --text: #18181b; --prose: #27272a; --muted: #71717a; --bg-subtle: #fafafa; --accent: #0f4c81; }}
+  body.dark {{ --bg: #0b0d12; --border: #242938; --text: #f1f5f9; --prose: #cbd5e1; --muted: #94a3b8; --bg-subtle: #131720; --accent: #00b4c8; }}
   * {{ box-sizing: border-box; }}
-  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; color: var(--text); background: #fff; margin: 0; padding: 36px 24px; line-height: 1.5; }}
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; color: var(--text); background: var(--bg); margin: 0; padding: 36px 24px; line-height: 1.5; }}
   .container {{ max-width: 960px; margin: 0 auto; }}
-  .toolbar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }}
-  .brand {{ font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }}
-  .print-btn {{ background: #18181b; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; font-size: 13px; font-weight: 500; cursor: pointer; }}
-  .print-btn:hover {{ background: #27272a; }}
+  .toolbar {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 24px; padding-bottom: 14px; border-bottom: 2px solid var(--accent); }}
+  .brand {{ font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 0.05em; }}
+  .actions {{ display: flex; gap: 8px; align-items: center; }}
+  .print-btn {{ background: var(--text); color: var(--bg); border: 0; border-radius: 6px; padding: 7px 14px; font-size: 12.5px; font-weight: 500; cursor: pointer; }}
+  .theme-btn {{ background: var(--bg-subtle); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; }}
   h1 {{ font-size: 24px; font-weight: 700; margin: 0 0 8px; letter-spacing: -0.02em; }}
-  h2 {{ font-size: 15px; font-weight: 600; margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }}
+  h2 {{ font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }}
   h3 {{ font-size: 13px; font-weight: 600; margin: 18px 0 8px; }}
-  .meta {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 18px; }}
+  .cover {{ background: var(--bg-subtle); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 8px; padding: 18px 20px; margin-bottom: 20px; }}
+  .meta {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 8px; }}
   .badge {{ display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; font-family: ui-monospace, monospace; }}
   .sev {{ background: {s_bg}; color: {s_fg}; }}
-  .status {{ background: #f4f4f5; color: #27272a; border: 1px solid var(--border); }}
+  .status {{ background: var(--bg); color: var(--text); border: 1px solid var(--border); }}
+  .tlp {{ background: var(--bg); color: var(--accent); border: 1px solid var(--accent); }}
   .tag {{ display: inline-block; padding: 1px 7px; border-radius: 4px; background: var(--bg-subtle); border: 1px solid var(--border); font-size: 11px; font-family: ui-monospace, monospace; margin-right: 4px; }}
-  .stats {{ display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-bottom: 22px; }}
+  .stats {{ display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--border); border-top: 2px solid var(--accent); border-radius: 8px; overflow: hidden; margin-bottom: 22px; background: var(--bg-subtle); }}
   .stat {{ padding: 12px 14px; border-right: 1px solid var(--border); }}
   .stat:last-child {{ border-right: 0; }}
   .stat-label {{ font-size: 11px; color: var(--muted); }}
   .stat-val {{ font-size: 18px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }}
-  .prose {{ font-size: 14px; color: #27272a; margin: 0; }}
+  .prose {{ font-size: 14px; color: var(--prose); margin: 0; }}
   .notes {{ background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 14px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 0; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 14px; }}
   th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }}
   th {{ font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg-subtle); }}
+  tbody tr:nth-child(even) {{ background: var(--bg-subtle); }}
   .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-all; }}
   .muted {{ color: var(--muted); font-weight: 400; }}
   a {{ color: #2563eb; text-decoration: none; }}
   a:hover {{ text-decoration: underline; }}
   footer {{ margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }}
   @media print {{
-    body {{ padding: 0; }}
-    .print-btn {{ display: none; }}
-    section {{ page-break-inside: avoid; }}
+    body, body.dark {{ --bg: #ffffff; --border: #e4e4e7; --text: #18181b; --prose: #27272a; --muted: #52525b; --bg-subtle: #fafafa; padding: 0; }}
+    .actions {{ display: none; }}
+    section, .cover, .stats {{ page-break-inside: avoid; }}
   }}
 </style>
 </head>
-<body>
+<body class="{'dark' if initial_dark else ''}">
   <div class="container">
     <div class="toolbar">
       <div class="brand">SHADOWHORN INTELLIGENCE REPORT</div>
-      <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+      <div class="actions">
+        <button class="theme-btn" onclick="document.body.classList.toggle('dark')">Toggle Dark / Light</button>
+        <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+      </div>
     </div>
-    <h1>{title}</h1>
-    <div class="meta">
-      <span class="badge sev">{severity}</span>
-      <span class="badge status">{status}</span>
-      <span class="mono">{case_id}</span>
-      <span>Updated {updated}</span>
+    <div class="cover">
+      <h1>{title}</h1>
+      <div class="meta">
+        <span class="badge tlp">{tlp_label}</span>
+        <span class="badge sev">{severity}</span>
+        <span class="badge status">{status}</span>
+        <span class="mono">{case_id}</span>
+        <span>Updated {updated}</span>
+      </div>
+      {f'<div style="margin-top:10px">{tags_html}</div>' if tags_html else ''}
     </div>
-    {f'<div style="margin-bottom:16px">{tags_html}</div>' if tags_html else ''}
     <div class="stats">
       <div class="stat"><div class="stat-label">Entities</div><div class="stat-val">{node_count}</div></div>
       <div class="stat"><div class="stat-label">Relationships</div><div class="stat-val">{edge_count}</div></div>
@@ -475,7 +488,7 @@ def render_case_html(case_doc: dict[str, Any]) -> str:
     {trail_html}
     {entities_html}
     <footer>
-      <span>Generated by ShadowHorn</span>
+      <span>Generated by ShadowHorn  •  {tlp_label}</span>
       <span class="mono">{case_id}</span>
     </footer>
   </div>

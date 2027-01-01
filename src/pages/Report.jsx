@@ -94,6 +94,8 @@ const Report = () => {
   const { theme } = useContext(ThemeContext);
   const isDark = theme === "dark";
   const [reportMode, setReportMode] = useState("osint"); // osint | cti
+  const [pdfTheme, setPdfTheme] = useState("dark"); // dark | light
+  const [pdfTlp, setPdfTlp] = useState("TLP:CLEAR");
 
   // OSINT state
   const [identifiers, setIdentifiers] = useState([]);
@@ -239,7 +241,7 @@ const Report = () => {
       const res = await authFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report: ctiReport }),
+        body: JSON.stringify({ report: ctiReport, theme: pdfTheme, tlp: pdfTlp }),
       });
       if (!res.ok) throw new Error("PDF generation failed");
       const blob = await res.blob();
@@ -320,7 +322,7 @@ const Report = () => {
       const res = await authFetch("/api/report/pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report }),
+        body: JSON.stringify({ report, theme: pdfTheme, tlp: pdfTlp }),
       });
       if (!res.ok) throw new Error("PDF generation failed");
       const blob = await res.blob();
@@ -496,6 +498,28 @@ const Report = () => {
                   >
                     {loading ? "Generating..." : "Generate OSINT Report"}
                   </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={pdfTheme}
+                      onChange={(e) => setPdfTheme(e.target.value)}
+                      className={`h-8 px-2 rounded-md border text-[11.5px] focus:outline-none cursor-pointer ${inputCls}`}
+                      title="PDF Theme (Dark for screen briefings, Light for printing/email)"
+                    >
+                      <option value="dark">PDF: Dark</option>
+                      <option value="light">PDF: Print Light</option>
+                    </select>
+                    <select
+                      value={pdfTlp}
+                      onChange={(e) => setPdfTlp(e.target.value)}
+                      className={`h-8 px-2 rounded-md border text-[11.5px] font-mono focus:outline-none cursor-pointer ${inputCls}`}
+                      title="Traffic Light Protocol classification badge"
+                    >
+                      <option value="TLP:CLEAR">TLP:CLEAR</option>
+                      <option value="TLP:GREEN">TLP:GREEN</option>
+                      <option value="TLP:AMBER">TLP:AMBER</option>
+                      <option value="TLP:RED">TLP:RED</option>
+                    </select>
+                  </div>
                   <div className="flex gap-2">
                     <button onClick={exportPDF} type="button" disabled={!report || loading} className={`flex-1 h-8 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}>
                       Export PDF
@@ -571,6 +595,28 @@ const Report = () => {
                   >
                     {ctiLoading ? "Generating..." : "Generate CTI Report"}
                   </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={pdfTheme}
+                      onChange={(e) => setPdfTheme(e.target.value)}
+                      className={`h-8 px-2 rounded-md border text-[11.5px] focus:outline-none cursor-pointer ${inputCls}`}
+                      title="PDF Theme (Dark for screen briefings, Light for printing/email)"
+                    >
+                      <option value="dark">PDF: Dark</option>
+                      <option value="light">PDF: Print Light</option>
+                    </select>
+                    <select
+                      value={pdfTlp}
+                      onChange={(e) => setPdfTlp(e.target.value)}
+                      className={`h-8 px-2 rounded-md border text-[11.5px] font-mono focus:outline-none cursor-pointer ${inputCls}`}
+                      title="Traffic Light Protocol classification badge"
+                    >
+                      <option value="TLP:AMBER">TLP:AMBER</option>
+                      <option value="TLP:CLEAR">TLP:CLEAR</option>
+                      <option value="TLP:GREEN">TLP:GREEN</option>
+                      <option value="TLP:RED">TLP:RED</option>
+                    </select>
+                  </div>
                   <div className="flex gap-2">
                     <button onClick={exportCtiPDF} type="button" disabled={!ctiReport || ctiLoading} className={`flex-1 h-8 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}>
                       Export PDF

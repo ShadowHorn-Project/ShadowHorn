@@ -85,7 +85,7 @@ cd ShadowHorn
 docker compose up -d --build
 ```
 
-Open `http://localhost:8080`. Default Compose credentials are `shadowhorn` / `ShadowHorn@2026` (password rotation is enforced on first sign-in).
+Open `http://localhost:8080`. On first database initialization, the backend container prints a one-time initial credentials banner in terminal logs (`shadowhorn` / `ShadowHorn@2026` unless `SHADOWHORN_INIT_PASSWORD` is set; password rotation is enforced on first sign-in and subsequent restarts will not print the password again).
 
 ---
 
@@ -109,7 +109,7 @@ Open `http://localhost:8080`. Default Compose credentials are `shadowhorn` / `Sh
 
 - Switch between **Tree: Left -> Right**, **Tree: Top -> Down**, and **Force** layouts with orthogonal connectors.
 - Renders crisp inline SVG brand icons for 25+ platforms (GitHub, GitLab, Reddit, X, LinkedIn, Medium, StackOverflow, HackerOne, Keybase, Telegram, etc.) plus typed icons for emails, domains, IPs, ports, CVEs, and breaches.
-- Automatic collapsible category sub-trees (`Accounts (N)`, `Subdomains (N)`, `CVEs (N)`) keep large investigations readable; double-click to collapse/expand, right-click or use the side panel to pivot live, or export to HTML, Markdown, JSON, or PNG.
+- Automatic collapsible category sub-trees (`Accounts (N)`, `Subdomains (N)`, `CVEs (N)`) with **smart pagination** (`+N more`, sorted highest-signal first), **zoom-adaptive label LOD** (auto-fading leaf labels when zoomed out, revealing on zoom-in or hover), **1-hop / 2-hop Neighborhood Focus**, risk/severity filtering, and curved cross-link edges keep 100+ node graphs clean and readable while preserving manual node positions.
 
 ### 4. Multi-Provider AI Analyst & Correlation
 
@@ -128,7 +128,7 @@ In **Entity Graph**, the **AI Analyst** panel produces an executive summary, cli
 ### 5. Threat Intelligence (CTI) & Reporting
 
 - Simultaneous lookups for IPs, domains, URLs, SHA256/SHA1/MD5 hashes, and CVEs across **VirusTotal**, **Shodan** (with keyless InternetDB fallback), **AbuseIPDB**, **AlienVault OTX**, **abuse.ch** (ThreatFox, URLhaus, MalwareBazaar), **CISA KEV + EPSS**, and **NVD/CVE**.
-- Group IOCs into named Investigations, compute aggregated 0–100 threat scores, and export **STIX 2.1 bundles**, **formula-safe CSV**, **JSON**, or **dark-themed PDF reports**.
+- Group IOCs into named Investigations, compute aggregated 0–100 threat scores, and export **STIX 2.1 bundles**, **formula-safe CSV**, **JSON**, or **executive PDF & standalone HTML reports** (in both **Dark** and **Print-Friendly Light** themes with TLP classification badges, severity distribution bars, and wrapped zero-overflow hashes/URLs).
 
 ### 6. Batch Data Collection
 
@@ -217,7 +217,7 @@ npm run dev
 ShadowHorn includes automated unit tests across Python and Go plus a 20-check live Docker end-to-end smoke test suite:
 
 ```bash
-# Python backend unit tests (63 tests)
+# Python backend unit tests (69 tests)
 python -m unittest discover -s backend/tests -v
 
 # Go CLI vet & unit tests (16 tests)

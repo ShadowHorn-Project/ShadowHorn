@@ -1259,7 +1259,9 @@ def api_report_pdf():
         if not report:
             return jsonify({"error": "Missing 'report' payload"}), 400
 
-        pdf_bytes = build_pdf_bytes(report)
+        pdf_theme = (payload.get("theme") or "dark").strip().lower()
+        tlp = (payload.get("tlp") or "TLP:CLEAR").strip().upper()
+        pdf_bytes = build_pdf_bytes(report, theme=pdf_theme, tlp=tlp)
         # Build filename: username_dept_random.pdf
         meta = report.get("meta", {})
         ident = (meta.get("identifier") or meta.get("name") or "report").replace(" ", "_")
@@ -1779,7 +1781,9 @@ def cti_investigation_report_pdf():
         report = payload.get("report")
         if not report:
             return jsonify({"error": "Missing report data"}), 400
-        pdf_bytes = build_investigation_report_pdf(report)
+        pdf_theme = (payload.get("theme") or "dark").strip().lower()
+        tlp = (payload.get("tlp") or "TLP:AMBER").strip().upper()
+        pdf_bytes = build_investigation_report_pdf(report, theme=pdf_theme, tlp=tlp)
         inv_name = report.get("meta", {}).get("investigation_name", "investigation")
         safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', inv_name)[:40]
         filename = f"CTI_{safe_name}_{datetime.datetime.utcnow().strftime('%Y%m%d')}.pdf"
@@ -1817,7 +1821,9 @@ def cti_ioc_report_pdf():
         report = payload.get("report")
         if not report:
             return jsonify({"error": "Missing report data"}), 400
-        pdf_bytes = build_ioc_report_pdf(report)
+        pdf_theme = (payload.get("theme") or "dark").strip().lower()
+        tlp = (payload.get("tlp") or "TLP:AMBER").strip().upper()
+        pdf_bytes = build_ioc_report_pdf(report, theme=pdf_theme, tlp=tlp)
         ioc = report.get("meta", {}).get("ioc", "ioc")
         safe_ioc = re.sub(r'[^a-zA-Z0-9_.-]', '_', ioc)[:40]
         filename = f"IOC_{safe_ioc}_{datetime.datetime.utcnow().strftime('%Y%m%d')}.pdf"
@@ -2317,7 +2323,8 @@ def api_case_report(case_id):
             mimetype="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="shadowhorn_{case_id}.md"'},
         )
-    html_text = render_case_html(doc)
+    html_theme = (request.args.get("theme") or "light").strip().lower()
+    html_text = render_case_html(doc, theme=html_theme)
     return Response(html_text, mimetype="text/html; charset=utf-8")
 
 
@@ -2498,7 +2505,8 @@ def api_profiler_report(profile_id):
     doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
     if not doc:
         return jsonify({"error": "Profile not found"}), 404
-    return Response(render_profile_html(doc), mimetype="text/html; charset=utf-8")
+    html_theme = (request.args.get("theme") or "light").strip().lower()
+    return Response(render_profile_html(doc, theme=html_theme), mimetype="text/html; charset=utf-8")
 
 
 @app.route("/api/profiler/profiles/<profile_id>/create-case", methods=["POST"])

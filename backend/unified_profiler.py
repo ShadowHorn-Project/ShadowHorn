@@ -1109,18 +1109,38 @@ async def enrich_existing_profile_async(
     return updated, stage_entry
 
 
-def render_profile_html(profile: dict[str, Any]) -> str:
+def render_profile_html(profile: dict[str, Any], theme: str = "light", tlp: str = "TLP:CLEAR") -> str:
     """Render an XSS-safe standalone HTML (print-to-PDF) executive dossier for a Unified Profile."""
     esc = lambda v: html.escape(str(v or ""), quote=True)
+    initial_dark = str(theme or "light").strip().lower() == "dark"
+    tlp_label = esc((tlp or "TLP:CLEAR").upper())
     corr = profile.get("correlation") or {}
     ent = corr.get("entities") or {}
     target = esc(profile.get("target"))
     ttype = esc(profile.get("target_type")).upper()
-    risk_level = esc(corr.get("risk_level") or "CLEAN")
+    profile_id = esc(profile.get("id") or "")
+    risk_level = esc(corr.get("risk_level") or "CLEAN").upper()
     risk_score = int(corr.get("risk_score") or 0)
     created = esc(profile.get("created_at") or "")
     src_mode = corr.get("sources_mode") or {}
     api_active = src_mode.get("api_keys_active") or []
+
+    sev_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "clean": 0}
+    for f in (corr.get("risk_factors") or []):
+        sv = str(f.get("severity") or "low").lower()
+        sev_counts[sv if sv in sev_counts else "low"] += 1
+    total_rf = sum(sev_counts.values())
+    sev_bar_segs = "".join(
+        f'<span style="width:{round(cnt * 100 / total_rf, 1)}%;background:{col}" title="{lbl}: {cnt}"></span>'
+        for lbl, cnt, col in [
+            ("Critical", sev_counts["critical"], "#dc2626"),
+            ("High", sev_counts["high"], "#ea580c"),
+            ("Medium", sev_counts["medium"], "#d97706"),
+            ("Low", sev_counts["low"], "#2563eb"),
+            ("Clean", sev_counts["clean"], "#16a34a"),
+        ]
+        if total_rf > 0 and cnt > 0
+    ) or '<span style="width:100%;background:#16a34a" title="Clean"></span>'
 
     factors_html = "".join(
         f"<li><strong>[{esc(f.get('severity')).upper()}] {esc(f.get('title'))}</strong> — {esc(f.get('detail'))}</li>"
@@ -1136,7 +1156,7 @@ def render_profile_html(profile: dict[str, Any]) -> str:
     )
 
     notes_html = (
-        f"<section><h2>Analyst Notes</h2><pre style='white-space:pre-wrap;font-size:13px;background:#fafafa;padding:12px;border:1px solid #e4e4e7;border-radius:6px'>{esc(profile['notes'])}</pre></section>"
+        f"<section><h2>Analyst Notes</h2><pre class='notes'>{esc(profile['notes'])}</pre></section>"
         if (profile.get("notes") or "").strip()
         else ""
     )
@@ -1156,7 +1176,7 @@ def render_profile_html(profile: dict[str, Any]) -> str:
     acc_rows = "".join(
         f"<tr><td class='mono'>{esc(a.get('site'))}</td><td>{esc(a.get('category'))}</td>"
         f"<td>{esc(a.get('display_name') or '—')}</td>"
-        f"<td class='mono'>{esc((a.get('url') or '')[:70])}</td></tr>"
+        f"<td class='mono'>{esc(a.get('url') or '')}</td></tr>"
         for a in (corr.get("accounts") or [])[:40]
     )
 
@@ -1164,37 +1184,60 @@ def render_profile_html(profile: dict[str, Any]) -> str:
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>ShadowHorn Target Dossier — {target}</title>
 <style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; color: #18181b; margin: 0; padding: 36px 24px; line-height: 1.5; }}
+  :root {{ --bg: #ffffff; --border: #e4e4e7; --text: #18181b; --prose: #27272a; --muted: #71717a; --bg-subtle: #fafafa; --accent: #0f4c81; }}
+  body.dark {{ --bg: #0b0d12; --border: #242938; --text: #f1f5f9; --prose: #cbd5e1; --muted: #94a3b8; --bg-subtle: #131720; --accent: #00b4c8; }}
+  * {{ box-sizing: border-box; }}
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; color: var(--text); background: var(--bg); margin: 0; padding: 36px 24px; line-height: 1.5; }}
   .container {{ max-width: 960px; margin: 0 auto; }}
-  .toolbar {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e4e4e7; padding-bottom: 12px; margin-bottom: 20px; }}
-  .print-btn {{ background: #18181b; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; font-size: 13px; cursor: pointer; }}
+  .toolbar {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 2px solid var(--accent); padding-bottom: 12px; margin-bottom: 20px; }}
+  .brand {{ font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 0.05em; }}
+  .actions {{ display: flex; gap: 8px; align-items: center; }}
+  .print-btn {{ background: var(--text); color: var(--bg); border: 0; border-radius: 6px; padding: 7px 14px; font-size: 12.5px; cursor: pointer; }}
+  .theme-btn {{ background: var(--bg-subtle); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; }}
+  .cover {{ background: var(--bg-subtle); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 8px; padding: 18px 20px; margin-bottom: 18px; }}
   h1 {{ font-size: 24px; margin: 0 0 6px; }}
-  h2 {{ font-size: 15px; margin: 24px 0 8px; padding-bottom: 6px; border-bottom: 1px solid #e4e4e7; }}
-  .meta {{ font-size: 12px; color: #71717a; margin-bottom: 16px; }}
-  .stats {{ display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid #e4e4e7; border-radius: 8px; margin-bottom: 20px; }}
-  .stat {{ padding: 10px 12px; border-right: 1px solid #e4e4e7; }}
+  h2 {{ font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); margin: 24px 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }}
+  .meta {{ font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+  .badge {{ display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; font-family: ui-monospace, monospace; border: 1px solid var(--accent); color: var(--accent); }}
+  .stats {{ display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--border); border-top: 2px solid var(--accent); border-radius: 8px; margin-bottom: 14px; background: var(--bg-subtle); }}
+  .stat {{ padding: 10px 12px; border-right: 1px solid var(--border); }}
   .stat:last-child {{ border-right: 0; }}
-  .stat-label {{ font-size: 11px; color: #71717a; }}
+  .stat-label {{ font-size: 11px; color: var(--muted); }}
   .stat-val {{ font-size: 18px; font-weight: 600; }}
+  .sev-bar {{ display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 18px; border: 1px solid var(--border); }}
+  .notes {{ white-space: pre-wrap; word-break: break-word; font-size: 12.5px; background: var(--bg-subtle); padding: 12px; border: 1px solid var(--border); border-radius: 6px; font-family: ui-monospace, monospace; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
-  th, td {{ text-align: left; padding: 7px 9px; border-bottom: 1px solid #e4e4e7; }}
-  th {{ font-size: 11px; color: #71717a; background: #fafafa; }}
+  th, td {{ text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border); vertical-align: top; }}
+  th {{ font-size: 11px; color: var(--muted); background: var(--bg-subtle); }}
+  tbody tr:nth-child(even) {{ background: var(--bg-subtle); }}
   .mono {{ font-family: ui-monospace, monospace; font-size: 11.5px; word-break: break-all; }}
-  .prose {{ font-size: 14px; }}
+  .prose {{ font-size: 14px; color: var(--prose); }}
   ul {{ padding-left: 18px; font-size: 13px; }}
-  @media print {{ body {{ padding: 0; }} .print-btn {{ display: none; }} }}
+  footer {{ margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }}
+  @media print {{ body, body.dark {{ --bg: #ffffff; --border: #e4e4e7; --text: #18181b; --prose: #27272a; --muted: #52525b; --bg-subtle: #fafafa; padding: 0; }} .actions {{ display: none; }} section, .cover, .stats {{ page-break-inside: avoid; }} }}
 </style>
 </head>
-<body>
+<body class="{'dark' if initial_dark else ''}">
 <div class="container">
   <div class="toolbar">
-    <strong style="font-size:12px;color:#71717a">SHADOWHORN UNIFIED TARGET DOSSIER</strong>
-    <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+    <span class="brand">SHADOWHORN UNIFIED TARGET DOSSIER</span>
+    <div class="actions">
+      <button class="theme-btn" onclick="document.body.classList.toggle('dark')">Toggle Dark / Light</button>
+      <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+    </div>
   </div>
-  <h1>{target} <span style="font-size:14px;color:#71717a">({ttype})</span></h1>
-  <div class="meta">Risk: <strong>{risk_level} ({risk_score}/100)</strong> &middot; Mode: <strong>{'Hybrid (Keyless + ' + esc(', '.join(api_active)) + ')' if api_active else 'Keyless Only'}</strong> &middot; Generated {created}</div>
+  <div class="cover">
+    <h1>{target} <span style="font-size:14px;color:var(--muted)">({ttype})</span></h1>
+    <div class="meta">
+      <span class="badge">{tlp_label}</span>
+      <span>Risk: <strong>{risk_level} ({risk_score}/100)</strong></span>
+      <span>&middot; Mode: <strong>{'Hybrid (Keyless + ' + esc(', '.join(api_active)) + ')' if api_active else 'Keyless Only'}</strong></span>
+      <span>&middot; Generated {created}</span>
+    </div>
+  </div>
   <div class="stats">
     <div class="stat"><div class="stat-label">Risk Score</div><div class="stat-val">{risk_score}/100</div></div>
     <div class="stat"><div class="stat-label">Accounts</div><div class="stat-val">{ent.get('accounts_total', 0)}</div></div>
@@ -1202,12 +1245,17 @@ def render_profile_html(profile: dict[str, Any]) -> str:
     <div class="stat"><div class="stat-label">Ports / CVEs</div><div class="stat-val">{len(ent.get('open_ports') or [])} / {ent.get('cves_total', 0)}</div></div>
     <div class="stat"><div class="stat-label">Breaches</div><div class="stat-val">{len(ent.get('breaches') or [])}</div></div>
   </div>
+  <div class="sev-bar">{sev_bar_segs}</div>
   {ai_html}
   {notes_html}
   {art_html}
   <section><h2>Correlated Risk Findings</h2><ul>{factors_html}</ul></section>
   <section><h2>Recommended Actions</h2><ul>{recs_html}</ul></section>
   {f"<section><h2>Discovered Accounts ({len(corr.get('accounts') or [])})</h2><table><thead><tr><th>Platform</th><th>Category</th><th>Name</th><th>URL</th></tr></thead><tbody>{acc_rows}</tbody></table></section>" if acc_rows else ""}
+  <footer>
+    <span>ShadowHorn Intelligence Platform  •  {tlp_label}</span>
+    <span class="mono">{profile_id}</span>
+  </footer>
 </div>
 </body>
 </html>"""
