@@ -7,7 +7,7 @@
  *   Radial Tree, Force Cluster, Grid, and Preset layouts.
  */
 
-import { GRAPH_TYPE_META, getEffectiveNodeType, getNodeIconUri } from "./graphIcons";
+import { GRAPH_TYPE_META, detectBrandKey, getEffectiveNodeType, getNodeIconUri } from "./graphIcons";
 
 const GROUP_LABELS = {
   source: "Accounts",
@@ -22,16 +22,52 @@ const GROUP_LABELS = {
   username: "Handles",
 };
 
+const SEVERITY_WEIGHT = {
+  critical: 120,
+  high: 90,
+  medium: 50,
+  low: 20,
+};
+
+/**
+ * Score a node by investigative signal so paginated category sub-trees surface
+ * critical CVEs, high-risk IOCs, and rich verified profiles first.
+ */
+export function computeNodeSignalScore(nodeData) {
+  if (!nodeData) return 0;
+  let score = 0;
+  const sev = String(nodeData.severity || "").toLowerCase();
+  if (SEVERITY_WEIGHT[sev]) score += SEVERITY_WEIGHT[sev];
+  if (typeof nodeData.threat_score === "number") score += nodeData.threat_score;
+  if (nodeData.effType === "cve") score += 45;
+  else if (nodeData.effType === "threat_intel") score += 35;
+  else if (nodeData.effType === "email") score += 28;
+  else if (nodeData.effType === "ip") score += 20;
+  if (detectBrandKey(nodeData)) score += 18;
+  if (nodeData.bio || nodeData.description) score += 10;
+  if (nodeData.url) score += 6;
+  return score;
+}
+
 /**
  * Transform raw graph elements into display elements with:
  *   - Brand/type SVG iconUri on every node
  *   - Optional category sub-tree grouping for large leaf fans (>= minGroupSize)
+ *   - Smart sub-tree pagination (highest-signal nodes first + inline "+N more" node)
  *   - Sub-tree folding for any node ID in collapsedIds
+ *   - Cross-link tagging so dense cross-links curve cleanly around orthogonal branches
  */
 export function buildDisplayGraphElements(
   rawElements,
   isDark,
-  { groupedTree = true, collapsedIds = new Set(), minGroupSize = 4 } = {}
+  {
+    groupedTree = true,
+    collapsedIds = new Set(),
+    minGroupSize = 4,
+    pageSize = 12,
+    expandedPages = {},
+    paginateLargeGroups = true,
+  } = {}
 ) {
   const rawNodes = [];
   const rawEdges = [];
@@ -93,15 +129,35 @@ export function buildDisplayGraphElements(
         if (bucketEdges.length < minGroupSize) continue;
         const groupId = `grp::${parentId}::${effType}`;
         const baseLabel = GROUP_LABELS[effType] || GRAPH_TYPE_META[effType]?.label || "Group";
+
+        // Sort children highest-signal first so pagination surfaces key findings first
+        const sortedEdges = [...bucketEdges].sort((a, b) => {
+          const na = nodeMap.get(a.data.target)?.data;
+          const nb = nodeMap.get(b.data.target)?.data;
+          const diff = computeNodeSignalScore(nb) - computeNodeSignalScore(na);
+          if (diff !== 0) return diff;
+          return String(na?.label || "").localeCompare(String(nb?.label || ""));
+        });
+
+        const explicitLimit = expandedPages?.[groupId];
+        const effectiveLimit =
+          !paginateLargeGroups || explicitLimit === Infinity
+            ? sortedEdges.length
+            : Math.min(sortedEdges.length, explicitLimit || pageSize);
+        const visibleBucket = sortedEdges.slice(0, effectiveLimit);
+        const remainingCount = sortedEdges.length - visibleBucket.length;
+
         const gData = {
           id: groupId,
-          label: `${baseLabel} (${bucketEdges.length})`,
+          label: `${baseLabel} (${sortedEdges.length})`,
           type: "group",
           effType: "group",
           groupCategory: effType,
           isGroup: true,
-          childCount: bucketEdges.length,
-          description: `${bucketEdges.length} ${baseLabel.toLowerCase()} grouped under this branch. Double-click to collapse or expand.`,
+          totalChildren: sortedEdges.length,
+          visibleChildren: visibleBucket.length,
+          childCount: sortedEdges.length,
+          description: `${sortedEdges.length} ${baseLabel.toLowerCase()} grouped under this branch (sorted by signal). Double-click to collapse or expand.`,
           iconUri: getNodeIconUri({ effType: "group", isGroup: true }, isDark),
         };
         addedGroupNodes.push({ data: gData });
@@ -110,16 +166,48 @@ export function buildDisplayGraphElements(
             id: `ge::${parentId}->${groupId}`,
             source: parentId,
             target: groupId,
-            relationship: `${bucketEdges.length} ${effType === "source" ? "profiles" : "items"}`,
+            relationship: `${sortedEdges.length} ${effType === "source" ? "profiles" : "items"}`,
           },
         });
-        for (const origEdge of bucketEdges) {
+        for (const origEdge of sortedEdges) {
           replacedEdgeIds.add(origEdge.data.id);
+        }
+        for (const origEdge of visibleBucket) {
           addedGroupEdges.push({
             data: {
               ...origEdge.data,
               id: `ge::${groupId}->${origEdge.data.target}`,
               source: groupId,
+            },
+          });
+        }
+        // Hide paginated overflow leaf nodes until "+N more" is clicked
+        for (const hiddenEdge of sortedEdges.slice(effectiveLimit)) {
+          workingNodes.delete(hiddenEdge.data.target);
+        }
+        if (remainingCount > 0) {
+          const moreId = `more::${groupId}`;
+          addedGroupNodes.push({
+            data: {
+              id: moreId,
+              label: `+${remainingCount} more`,
+              type: "more",
+              effType: "more",
+              isMoreNode: true,
+              groupId,
+              remainingCount,
+              nextLimit: effectiveLimit + pageSize,
+              totalCount: sortedEdges.length,
+              description: `Click to reveal ${Math.min(pageSize, remainingCount)} more ${baseLabel.toLowerCase()} (${remainingCount} hidden). Double-click to show all.`,
+              iconUri: getNodeIconUri({ effType: "more", isMoreNode: true }, isDark),
+            },
+          });
+          addedGroupEdges.push({
+            data: {
+              id: `ge::${groupId}->${moreId}`,
+              source: groupId,
+              target: moreId,
+              relationship: "show more",
             },
           });
         }
@@ -188,9 +276,19 @@ export function buildDisplayGraphElements(
   }
 
   const visibleIds = new Set(finalNodes.map((n) => n.data.id));
-  const finalEdges = workingEdges.filter(
+  const rawFinalEdges = workingEdges.filter(
     (e) => visibleIds.has(e.data.source) && visibleIds.has(e.data.target)
   );
+
+  // Tag secondary cross-links (multiple incoming edges to the same target) so they curve
+  // cleanly around orthogonal tree connectors instead of overlapping.
+  const targetFirstEdge = new Set();
+  const finalEdges = rawFinalEdges.map((e) => {
+    const tgt = e.data.target;
+    const isCrossLink = !e.data.aiInferred && targetFirstEdge.has(tgt);
+    targetFirstEdge.add(tgt);
+    return isCrossLink ? { data: { ...e.data, isCrossLink: true } } : e;
+  });
 
   return [...finalNodes, ...finalEdges];
 }
@@ -272,10 +370,11 @@ function computeTidyTreePositions(cy, orientation = "lr") {
     if (!visited.has(id)) buildSpanningFrom(id);
   }
 
-  // Spacing parameters tailored for icon + pill label clarity
-  const levelGap = orientation === "lr" ? 250 : 145;
-  const siblingGap = orientation === "lr" ? 84 : 155;
-  const subtreeGap = orientation === "lr" ? 36 : 50;
+  // Adaptive spacing tailored for icon + pill label clarity (scales cleanly for 100+ nodes)
+  const dense = nodes.length >= 60;
+  const levelGap = orientation === "lr" ? (dense ? 275 : 250) : dense ? 160 : 145;
+  const siblingGap = orientation === "lr" ? (dense ? 74 : 84) : dense ? 148 : 155;
+  const subtreeGap = orientation === "lr" ? (dense ? 42 : 36) : dense ? 56 : 50;
 
   const positions = new Map();
   let cursor = 0;
@@ -320,34 +419,39 @@ function computeTidyTreePositions(cy, orientation = "lr") {
   return positions;
 }
 
-export function runGraphLayout(cy, layoutName) {
+export function runGraphLayout(cy, layoutName, { pinnedPositions = null, fit = true } = {}) {
   if (!cy || cy.destroyed() || cy.nodes().length === 0) return;
 
   if (layoutName === "tree-lr" || layoutName === "tree-tb") {
     const posMap = computeTidyTreePositions(cy, layoutName === "tree-lr" ? "lr" : "tb");
     cy.layout({
       name: "preset",
-      positions: (node) => posMap.get(node.id()) || node.position(),
-      animate: true,
-      animationDuration: 320,
-      fit: true,
+      positions: (node) => {
+        if (pinnedPositions && pinnedPositions.has(node.id())) {
+          return pinnedPositions.get(node.id());
+        }
+        return posMap.get(node.id()) || node.position();
+      },
+      animate: cy.nodes().length <= 160,
+      animationDuration: 280,
+      fit,
       padding: 48,
     }).run();
     return;
   }
 
   if (layoutName === "preset") {
-    cy.layout({ name: "preset", animate: false, fit: true, padding: 48 }).run();
+    cy.layout({ name: "preset", animate: false, fit, padding: 48 }).run();
     return;
   }
 
   if (layoutName === "concentric") {
     cy.layout({
       name: "concentric",
-      animate: true,
-      animationDuration: 350,
+      animate: cy.nodes().length <= 160,
+      animationDuration: 320,
       padding: 48,
-      minNodeSpacing: 52,
+      minNodeSpacing: cy.nodes().length >= 80 ? 44 : 52,
       concentric: (node) => (node.data("isRoot") ? 10 : node.data("isGroup") ? 6 : node.degree() || 1),
       levelWidth: () => 2,
     }).run();
@@ -357,8 +461,8 @@ export function runGraphLayout(cy, layoutName) {
   if (layoutName === "grid") {
     cy.layout({
       name: "grid",
-      animate: true,
-      animationDuration: 300,
+      animate: cy.nodes().length <= 160,
+      animationDuration: 280,
       padding: 44,
       avoidOverlap: true,
       avoidOverlapPadding: 28,
@@ -369,13 +473,35 @@ export function runGraphLayout(cy, layoutName) {
   // Force cluster (cose)
   cy.layout({
     name: "cose",
-    animate: true,
-    animationDuration: 420,
+    animate: cy.nodes().length <= 140,
+    animationDuration: 400,
     padding: 50,
-    nodeRepulsion: 9500,
-    idealEdgeLength: 120,
+    nodeRepulsion: cy.nodes().length >= 80 ? 12000 : 9500,
+    idealEdgeLength: cy.nodes().length >= 80 ? 135 : 120,
     edgeElasticity: 90,
     gravity: 0.25,
-    numIter: 600,
+    numIter: cy.nodes().length >= 80 ? 400 : 600,
   }).run();
+}
+
+/**
+ * Apply zoom-adaptive Level-of-Detail (LOD) label visibility so large graphs
+ * remain clean when zoomed out and reveal full labels as analysts zoom in.
+ */
+export function applyZoomLOD(cy, autoLod = true) {
+  if (!cy || cy.destroyed()) return;
+  const zoom = cy.zoom();
+  const visibleNodeCount = cy.nodes().length;
+  const hideLeafLabels = autoLod && visibleNodeCount >= 28 && zoom < 0.58;
+  const hideEdgeLabels = autoLod && visibleNodeCount >= 20 && zoom < 0.78;
+
+  cy.batch(() => {
+    const leafNodes = cy.nodes().filter((n) => !n.data("isRoot") && !n.data("isGroup") && !n.data("isMoreNode"));
+    if (hideLeafLabels) leafNodes.addClass("lod-hide-label");
+    else leafNodes.removeClass("lod-hide-label");
+
+    const edges = cy.edges();
+    if (hideEdgeLabels) edges.addClass("lod-hide-label");
+    else edges.removeClass("lod-hide-label");
+  });
 }

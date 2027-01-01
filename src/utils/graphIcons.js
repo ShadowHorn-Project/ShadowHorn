@@ -181,12 +181,18 @@ const TYPE_SVG = {
       `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>`,
       c
     ),
+  more: (c) =>
+    makeIcon(
+      `<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>`,
+      c
+    ),
   entity: (c) => TYPE_SVG.root(c),
 };
 
 export const GRAPH_TYPE_META = {
   root: { label: "Target", color: "#f4f4f5", lightColor: "#18181b", bgDark: "#1c1f2b", bgLight: "#f4f4f5" },
   group: { label: "Branch", color: "#94a3b8", lightColor: "#475569", bgDark: "#171a23", bgLight: "#f1f5f9" },
+  more: { label: "More", color: "#38bdf8", lightColor: "#0284c7", bgDark: "#10202e", bgLight: "#f0f9ff" },
   username: { label: "Handle", color: "#3b82f6", lightColor: "#2563eb", bgDark: "#131c2e", bgLight: "#eff6ff" },
   source: { label: "Account", color: "#0ea5e9", lightColor: "#0284c7", bgDark: "#10202e", bgLight: "#f0f9ff" },
   email: { label: "Email", color: "#ec4899", lightColor: "#db2777", bgDark: "#261422", bgLight: "#fdf2f8" },
@@ -264,6 +270,7 @@ export function detectBrandKey(nodeData) {
 
 export function getEffectiveNodeType(nodeData) {
   if (!nodeData) return "activity";
+  if (nodeData.isMoreNode || nodeData.type === "more") return "more";
   if (nodeData.isGroup || nodeData.type === "group") return "group";
   if (nodeData.isRoot || nodeData.type === "entity") return "root";
   if (nodeData.ioc_type === "cve") return "cve";
@@ -370,17 +377,32 @@ export function buildGraphStylesheet(isDark, isTreeMode = true) {
       },
     },
     {
+      selector: "node[?isMoreNode]",
+      style: {
+        shape: "round-rectangle",
+        width: 34,
+        height: 26,
+        "border-style": "dashed",
+        "border-width": 1.5,
+        "border-color": isDark ? "#38bdf8" : "#0284c7",
+        "background-color": isDark ? "#10202e" : "#e0f2fe",
+        color: isDark ? "#7dd3fc" : "#0369a1",
+        "font-size": "10.5px",
+        "font-weight": 600,
+      },
+    },
+    {
       selector: "edge",
       style: {
-        width: 1.5,
+        width: 1.4,
         "line-color": edgeColor,
         "target-arrow-color": edgeColor,
         "target-arrow-shape": "triangle",
-        "arrow-scale": 0.72,
+        "arrow-scale": 0.68,
         "curve-style": isTreeMode ? "taxi" : "bezier",
         "taxi-direction": isTreeMode ? "auto" : undefined,
-        "taxi-turn": 22,
-        "taxi-turn-min-distance": 12,
+        "taxi-turn": 24,
+        "taxi-turn-min-distance": 14,
         label: "data(relationship)",
         "font-family": "JetBrains Mono, monospace",
         "font-size": "8.5px",
@@ -395,8 +417,24 @@ export function buildGraphStylesheet(isDark, isTreeMode = true) {
       },
     },
     {
+      selector: "edge[?isCrossLink]",
+      style: {
+        "curve-style": "unbundled-bezier",
+        "control-point-distances": [36],
+        "control-point-weights": [0.5],
+        "line-style": "dotted",
+        "line-color": isDark ? "#475569" : "#94a3b8",
+        "target-arrow-color": isDark ? "#475569" : "#94a3b8",
+        width: 1.3,
+        opacity: 0.72,
+      },
+    },
+    {
       selector: "edge[?aiInferred]",
       style: {
+        "curve-style": "unbundled-bezier",
+        "control-point-distances": [-40],
+        "control-point-weights": [0.5],
         "line-style": "dashed",
         "line-color": "#8b5cf6",
         "target-arrow-color": "#8b5cf6",
@@ -406,15 +444,49 @@ export function buildGraphStylesheet(isDark, isTreeMode = true) {
       },
     },
     {
+      selector: "node.lod-hide-label",
+      style: {
+        "text-opacity": 0,
+        "text-background-opacity": 0,
+      },
+    },
+    {
+      selector: "edge.lod-hide-label",
+      style: {
+        "text-opacity": 0,
+        "text-background-opacity": 0,
+      },
+    },
+    {
+      selector: "node[?isRoot], node[?isGroup], node[?isMoreNode]",
+      style: {
+        "text-opacity": 1,
+        "text-background-opacity": 0.88,
+      },
+    },
+    {
+      selector: "node.hovered",
+      style: {
+        "text-opacity": 1,
+        "text-background-opacity": 0.96,
+        "z-index": 999,
+        "border-width": 3,
+      },
+    },
+    {
       selector: "node:selected",
       style: {
         "border-width": 3.5,
         "overlay-color": "#3b82f6",
         "overlay-opacity": 0.14,
         "overlay-padding": 5,
+        "text-opacity": 1,
+        "text-background-opacity": 0.96,
+        "z-index": 999,
       },
     },
     { selector: ".dimmed", style: { opacity: 0.16 } },
+    { selector: ".focus-dimmed", style: { opacity: 0.08, "text-opacity": 0, "text-background-opacity": 0 } },
     {
       selector: ".highlighted",
       style: {
@@ -422,6 +494,8 @@ export function buildGraphStylesheet(isDark, isTreeMode = true) {
         "line-color": "#3b82f6",
         "target-arrow-color": "#3b82f6",
         width: 2.2,
+        "text-opacity": 1,
+        "text-background-opacity": 0.92,
       },
     },
   ];

@@ -5,7 +5,7 @@ import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 import { transformCorrelationToGraph } from "../utils/graphDataTransformer";
 import { GRAPH_TYPE_META as TYPE_META, buildGraphStylesheet, getNodeIconUri } from "../utils/graphIcons";
-import { buildDisplayGraphElements, runGraphLayout } from "../utils/graphLayout";
+import { applyZoomLOD, buildDisplayGraphElements, runGraphLayout } from "../utils/graphLayout";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
 
@@ -270,12 +270,19 @@ const NodeVisualization = () => {
   const elementsRef = useRef([]);
   const pendingLayoutRef = useRef(null);
   const lastDeepLinkRef = useRef("");
+  const manualPositionsRef = useRef(new Map());
+  const autoLodRef = useRef(true);
 
   // Graph state
   const [elements, setElements] = useState([]);
   const [layoutName, setLayoutName] = useState("tree-lr");
   const [groupedTree, setGroupedTree] = useState(true);
   const [collapsedIds, setCollapsedIds] = useState(() => new Set());
+  const [expandedPages, setExpandedPages] = useState({});
+  const [autoLod, setAutoLod] = useState(true);
+  const [focusMode, setFocusMode] = useState(null); // null | { nodeId, hops: 1 | 2, label }
+  const [riskFilter, setRiskFilter] = useState("all"); // all | high | medium | ai
+  const [matchCount, setMatchCount] = useState(0);
   const [layoutSeq, setLayoutSeq] = useState(0);
   const [selectedNode, setSelectedNode] = useState(null);
   const [inspectorTab, setInspectorTab] = useState("entity");
@@ -335,8 +342,25 @@ const NodeVisualization = () => {
   }, []);
 
   const displayElements = useMemo(
-    () => buildDisplayGraphElements(elements, isDark, { groupedTree, collapsedIds }),
-    [elements, isDark, groupedTree, collapsedIds]
+    () =>
+      buildDisplayGraphElements(elements, isDark, {
+        groupedTree,
+        collapsedIds,
+        expandedPages,
+        pageSize: 12,
+        paginateLargeGroups: true,
+      }),
+    [elements, isDark, groupedTree, collapsedIds, expandedPages]
+  );
+
+  const expandMorePage = useCallback(
+    (groupId, nextLimit) => {
+      if (!groupId) return;
+      setExpandedPages((prev) => ({ ...prev, [groupId]: nextLimit }));
+      pendingLayoutRef.current = { name: layoutName, preserveManual: true, fit: false };
+      setLayoutSeq((s) => s + 1);
+    },
+    [layoutName]
   );
 
   const toggleSubtreeCollapse = useCallback(
@@ -348,14 +372,17 @@ const NodeVisualization = () => {
         else next.add(nodeId);
         return next;
       });
-      pendingLayoutRef.current = layoutName;
+      pendingLayoutRef.current = { name: layoutName, preserveManual: true, fit: false };
       setLayoutSeq((s) => s + 1);
     },
     [layoutName]
   );
 
-  const runLayout = useCallback((name) => {
-    pendingLayoutRef.current = name;
+  const runLayout = useCallback((name, opts = {}) => {
+    if (!opts.preserveManual) {
+      manualPositionsRef.current.clear();
+    }
+    pendingLayoutRef.current = { name, preserveManual: !!opts.preserveManual, fit: opts.fit !== false };
     setLayoutSeq((s) => s + 1);
   }, []);
 
@@ -374,7 +401,16 @@ const NodeVisualization = () => {
         pendingLayoutRef.current = null;
         try {
           cy.resize();
-          runGraphLayout(cy, requested);
+          const reqName = typeof requested === "string" ? requested : requested.name;
+          const preserveManual = typeof requested === "object" && requested.preserveManual;
+          const shouldFit = typeof requested === "object" ? requested.fit !== false : true;
+          runGraphLayout(cy, reqName, {
+            pinnedPositions: preserveManual ? manualPositionsRef.current : null,
+            fit: shouldFit,
+          });
+          setTimeout(() => {
+            if (!cy.destroyed()) applyZoomLOD(cy, autoLodRef.current);
+          }, 340);
         } catch {
           // ignore
         }
@@ -884,33 +920,129 @@ const NodeVisualization = () => {
   const stylesheet = useMemo(() => buildGraphStylesheet(isDark, isTreeMode), [isDark, isTreeMode]);
 
   useEffect(() => {
+    autoLodRef.current = autoLod;
     const cy = cyRef.current;
-    if (!cy) return;
+    if (cy && !cy.destroyed()) {
+      applyZoomLOD(cy, autoLod);
+    }
+  }, [autoLod, displayElements]);
+
+  const applyFocusNeighborhood = useCallback((nodeId, hops, label) => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    const el = cy.getElementById(nodeId);
+    if (!el || !el.length) return;
+
+    let hood = el.closedNeighborhood();
+    if (hops >= 2) {
+      hood = hood.closedNeighborhood();
+    }
+    cy.batch(() => {
+      cy.elements().removeClass("dimmed highlighted focus-dimmed");
+      cy.elements().not(hood).addClass("focus-dimmed");
+      hood.addClass("highlighted");
+    });
+    cy.animate({ fit: { eles: hood, padding: 60 }, duration: 280 });
+    setFocusMode({ nodeId, hops, label: label || el.data("rawLabel") || el.data("label") || nodeId });
+  }, []);
+
+  const clearFocusNeighborhood = useCallback(() => {
+    setFocusMode(null);
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    cy.batch(() => {
+      cy.elements().removeClass("dimmed highlighted focus-dimmed");
+    });
+    cy.animate({ fit: { eles: cy.elements(":visible"), padding: 48 }, duration: 260 });
+  }, []);
+
+  const fitMatchedNodes = useCallback(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    const highlighted = cy.nodes(".highlighted:visible");
+    if (highlighted.length > 0) {
+      cy.animate({ fit: { eles: highlighted.closedNeighborhood(), padding: 65 }, duration: 280 });
+    }
+  }, []);
+
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+
+    const matchesRisk = (n) => {
+      if (riskFilter === "all") return true;
+      const sev = String(n.data("severity") || "").toLowerCase();
+      const score = Number(n.data("threat_score") || 0);
+      const eff = n.data("effType");
+      if (riskFilter === "high") {
+        return sev === "critical" || sev === "high" || score >= 60 || eff === "cve";
+      }
+      if (riskFilter === "medium") {
+        return sev === "critical" || sev === "high" || sev === "medium" || score >= 30 || eff === "cve" || eff === "threat_intel";
+      }
+      if (riskFilter === "ai") {
+        return n.connectedEdges("[?aiInferred]").length > 0 || !!n.data("aiInferred");
+      }
+      return true;
+    };
+
+    let matched = 0;
     cy.batch(() => {
       cy.nodes().forEach((n) => {
-        const hidden = hiddenTypes.has(n.data("effType"));
+        const eff = n.data("effType");
+        const hidden =
+          hiddenTypes.has(eff) ||
+          (eff === "group" && hiddenTypes.has(n.data("groupCategory")));
         n.style("display", hidden ? "none" : "element");
       });
-      cy.elements().removeClass("dimmed highlighted");
-      if (nodeSearch.trim()) {
-        const needle = nodeSearch.trim().toLowerCase();
-        const matches = cy.nodes().filter((n) => {
-          const hay = `${n.data("label") || ""} ${n.data("fullIoc") || ""} ${n.data("url") || ""}`.toLowerCase();
+
+      if (focusMode) {
+        const el = cy.getElementById(focusMode.nodeId);
+        if (el && el.length) {
+          let hood = el.closedNeighborhood();
+          if (focusMode.hops >= 2) hood = hood.closedNeighborhood();
+          cy.elements().removeClass("dimmed highlighted focus-dimmed");
+          cy.elements().not(hood).addClass("focus-dimmed");
+          hood.addClass("highlighted");
+          return;
+        }
+      }
+
+      cy.elements().removeClass("dimmed highlighted focus-dimmed");
+      const needle = nodeSearch.trim().toLowerCase();
+      const filtering = Boolean(needle) || riskFilter !== "all";
+      if (filtering) {
+        const matches = cy.nodes(":visible").filter((n) => {
+          if (n.data("isMoreNode")) return false;
+          if (!matchesRisk(n)) return false;
+          if (!needle) return true;
+          const hay = `${n.data("rawLabel") || n.data("label") || ""} ${n.data("fullIoc") || ""} ${n.data("url") || ""} ${n.data("platform") || ""} ${n.data("description") || ""}`.toLowerCase();
           return hay.includes(needle);
         });
+        matched = matches.length;
         if (matches.length > 0) {
+          cy.elements().addClass("focus-dimmed");
+          matches.removeClass("focus-dimmed").addClass("highlighted");
+          matches.connectedEdges().removeClass("focus-dimmed").addClass("highlighted");
+          matches.neighborhood("node").removeClass("focus-dimmed");
+        } else {
           cy.elements().addClass("dimmed");
-          matches.removeClass("dimmed").addClass("highlighted");
-          matches.connectedEdges().removeClass("dimmed").addClass("highlighted");
         }
       }
     });
-  }, [hiddenTypes, nodeSearch, elements]);
+    setMatchCount(matched);
+    applyZoomLOD(cy, autoLodRef.current);
+  }, [hiddenTypes, nodeSearch, riskFilter, focusMode, displayElements]);
 
   const toggleCollapseRef = useRef(toggleSubtreeCollapse);
   useEffect(() => {
     toggleCollapseRef.current = toggleSubtreeCollapse;
   }, [toggleSubtreeCollapse]);
+
+  const expandMoreRef = useRef(expandMorePage);
+  useEffect(() => {
+    expandMoreRef.current = expandMorePage;
+  }, [expandMorePage]);
 
   const handleCyInit = useCallback((cy) => {
     if (cyRef.current === cy) return;
@@ -918,9 +1050,14 @@ const NodeVisualization = () => {
 
     cy.on("tap", "node", (evt) => {
       const node = evt.target;
+      if (node.data("isMoreNode")) {
+        expandMoreRef.current(node.data("groupId"), node.data("nextLimit"));
+        return;
+      }
       setSelectedNode(node.data());
       setInspectorTab("entity");
-      cy.elements().removeClass("dimmed highlighted");
+      setFocusMode(null);
+      cy.elements().removeClass("dimmed highlighted focus-dimmed");
       const hood = node.closedNeighborhood();
       cy.elements().not(hood).addClass("dimmed");
       hood.addClass("highlighted");
@@ -928,19 +1065,41 @@ const NodeVisualization = () => {
 
     cy.on("dbltap", "node", (evt) => {
       const node = evt.target;
+      if (node.data("isMoreNode")) {
+        expandMoreRef.current(node.data("groupId"), Infinity);
+        return;
+      }
       if (node.data("hasChildren") || node.data("collapsed")) {
         toggleCollapseRef.current(node.id());
       }
     });
 
+    cy.on("mouseover", "node", (evt) => {
+      evt.target.addClass("hovered");
+    });
+
+    cy.on("mouseout", "node", (evt) => {
+      evt.target.removeClass("hovered");
+    });
+
+    cy.on("zoom", () => {
+      applyZoomLOD(cy, autoLodRef.current);
+    });
+
     cy.on("tap", (evt) => {
       if (evt.target === cy) {
         setSelectedNode(null);
-        cy.elements().removeClass("dimmed highlighted");
+        setFocusMode(null);
+        cy.elements().removeClass("dimmed highlighted focus-dimmed");
       }
     });
 
-    cy.on("dragfree", "node", () => {
+    cy.on("dragfree", "node", (evt) => {
+      const n = evt.target;
+      const p = n.position();
+      if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+        manualPositionsRef.current.set(n.id(), { x: p.x, y: p.y });
+      }
       setSaveState((s) => (s === "saved" ? "dirty" : s));
     });
 
@@ -951,7 +1110,16 @@ const NodeVisualization = () => {
         if (!cy.destroyed() && cy.nodes().length > 0) {
           try {
             cy.resize();
-            runGraphLayout(cy, req);
+            const reqName = typeof req === "string" ? req : req.name;
+            const preserveManual = typeof req === "object" && req.preserveManual;
+            const shouldFit = typeof req === "object" ? req.fit !== false : true;
+            runGraphLayout(cy, reqName, {
+              pinnedPositions: preserveManual ? manualPositionsRef.current : null,
+              fit: shouldFit,
+            });
+            setTimeout(() => {
+              if (!cy.destroyed()) applyZoomLOD(cy, autoLodRef.current);
+            }, 340);
           } catch {
             // ignore
           }
@@ -1390,6 +1558,7 @@ const NodeVisualization = () => {
               onClick={() => {
                 setGroupedTree((g) => !g);
                 setCollapsedIds(new Set());
+                setExpandedPages({});
                 runLayout(layoutName);
               }}
               className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer ${
@@ -1402,6 +1571,20 @@ const NodeVisualization = () => {
               title="Group large leaf fans (accounts, subdomains, ports, CVEs) into clean collapsible sub-tree branches"
             >
               Sub-Trees: {groupedTree ? "On" : "Off"}
+            </button>
+
+            <button
+              onClick={() => setAutoLod((v) => !v)}
+              className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer ${
+                autoLod
+                  ? isDark
+                    ? "bg-white/[0.08] border-zinc-500 text-zinc-100"
+                    : "bg-zinc-900 border-zinc-900 text-white"
+                  : secondaryBtnCls
+              }`}
+              title="Zoom-adaptive label visibility (fades secondary labels when zoomed out, reveals on zoom-in or hover)"
+            >
+              LOD: {autoLod ? "Auto" : "All"}
             </button>
 
             {collapsedIds.size > 0 && (
@@ -1457,8 +1640,14 @@ const NodeVisualization = () => {
               <button
                 onClick={() => {
                   elementsRef.current = [];
+                  manualPositionsRef.current.clear();
                   setElements([]);
                   setSelectedNode(null);
+                  setFocusMode(null);
+                  setExpandedPages({});
+                  setCollapsedIds(new Set());
+                  setRiskFilter("all");
+                  setNodeSearch("");
                   setTrail([]);
                   setActiveCaseId(null);
                   setSourceProfileId(null);
@@ -1549,14 +1738,53 @@ const NodeVisualization = () => {
           >
             {nodeCount > 0 && (
               <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-                <div className="flex items-center gap-2 pointer-events-auto">
+                <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
                   <input
                     type="text"
                     value={nodeSearch}
                     onChange={(e) => setNodeSearch(e.target.value)}
-                    placeholder="Find node..."
-                    className={`h-7 px-2.5 rounded-md border text-[12px] w-40 focus:outline-none ${inputCls}`}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") fitMatchedNodes();
+                    }}
+                    placeholder="Find node... (Enter to fit)"
+                    className={`h-7 px-2.5 rounded-md border text-[12px] w-44 focus:outline-none ${inputCls}`}
                   />
+                  <select
+                    value={riskFilter}
+                    onChange={(e) => setRiskFilter(e.target.value)}
+                    className={`h-7 px-2 rounded-md border text-[11px] focus:outline-none cursor-pointer ${inputCls}`}
+                    title="Filter nodes by severity / risk signal"
+                  >
+                    <option value="all">All Risk</option>
+                    <option value="high">Critical / High</option>
+                    <option value="medium">Medium+</option>
+                    <option value="ai">AI Inferred</option>
+                  </select>
+                  {(nodeSearch.trim() || riskFilter !== "all") && matchCount > 0 && (
+                    <button
+                      onClick={fitMatchedNodes}
+                      className={`h-7 px-2 rounded-md border text-[11px] font-medium cursor-pointer ${
+                        isDark
+                          ? "bg-blue-500/20 border-blue-500/40 text-blue-300 hover:bg-blue-500/30"
+                          : "bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100"
+                      }`}
+                    >
+                      Fit matches ({matchCount})
+                    </button>
+                  )}
+                  {focusMode && (
+                    <button
+                      onClick={clearFocusNeighborhood}
+                      className={`h-7 px-2.5 rounded-md border text-[11px] font-medium cursor-pointer flex items-center gap-1.5 ${
+                        isDark
+                          ? "bg-violet-500/20 border-violet-500/40 text-violet-200 hover:bg-violet-500/30"
+                          : "bg-violet-50 border-violet-300 text-violet-800 hover:bg-violet-100"
+                      }`}
+                    >
+                      <span>Focus {focusMode.hops}-hop: {focusMode.label}</span>
+                      <span className="opacity-70">&times;</span>
+                    </button>
+                  )}
                   <span
                     className={`px-2 py-1 rounded-md border text-[11px] font-mono tabular-nums ${
                       isDark ? "bg-[#111217]/95 border-[#20222b] text-zinc-400" : "bg-white/95 border-zinc-200 text-zinc-600"
@@ -1734,6 +1962,56 @@ const NodeVisualization = () => {
                           {selectedNode.fullIoc || selectedNode.rawLabel || selectedNode.label}
                         </h3>
                       </div>
+                    </div>
+
+                    {/* Focus Neighborhood / Isolate Mode */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        onClick={() =>
+                          applyFocusNeighborhood(
+                            selectedNode.id,
+                            1,
+                            selectedNode.rawLabel || selectedNode.label
+                          )
+                        }
+                        className={`h-7 rounded-md border text-[11px] font-medium cursor-pointer transition ${
+                          focusMode?.nodeId === selectedNode.id && focusMode?.hops === 1
+                            ? isDark
+                              ? "bg-blue-500/20 border-blue-500/50 text-blue-200"
+                              : "bg-blue-600 border-blue-600 text-white"
+                            : secondaryBtnCls
+                        }`}
+                        title="Isolate 1-hop immediate neighbors and dim the rest"
+                      >
+                        1-Hop Focus
+                      </button>
+                      <button
+                        onClick={() =>
+                          applyFocusNeighborhood(
+                            selectedNode.id,
+                            2,
+                            selectedNode.rawLabel || selectedNode.label
+                          )
+                        }
+                        className={`h-7 rounded-md border text-[11px] font-medium cursor-pointer transition ${
+                          focusMode?.nodeId === selectedNode.id && focusMode?.hops === 2
+                            ? isDark
+                              ? "bg-blue-500/20 border-blue-500/50 text-blue-200"
+                              : "bg-blue-600 border-blue-600 text-white"
+                            : secondaryBtnCls
+                        }`}
+                        title="Isolate 2-hop extended neighborhood and dim the rest"
+                      >
+                        2-Hop Focus
+                      </button>
+                      <button
+                        onClick={clearFocusNeighborhood}
+                        disabled={!focusMode}
+                        className={`h-7 rounded-md border text-[11px] font-medium cursor-pointer transition disabled:opacity-35 ${secondaryBtnCls}`}
+                        title="Reset focus back to full graph view"
+                      >
+                        Full View
+                      </button>
                     </div>
 
                     {(selectedNode.hasChildren || selectedNode.collapsed) && (
