@@ -7,6 +7,7 @@ Saves results safely via storage_utils.
 import logging
 import time
 from datetime import datetime
+from urllib.parse import quote
 
 import requests
 
@@ -67,7 +68,8 @@ def safe_request(url, token, params=None):
 
 
 def get_user(username, token):
-    url = f"https://api.twitter.com/2/users/by/username/{username}"
+    enc = quote(str(username or "").strip().lstrip("@"), safe="")
+    url = f"https://api.twitter.com/2/users/by/username/{enc}"
     params = {
         "user.fields": (
             "id,name,username,created_at,description,location,url,"
@@ -79,7 +81,7 @@ def get_user(username, token):
 
 
 def get_user_tweets(user_id, token, max_results=MAX_TWEETS):
-    url = f"https://api.twitter.com/2/users/{user_id}/tweets"
+    url = f"https://api.twitter.com/2/users/{quote(str(user_id), safe='')}/tweets"
     params = {
         "max_results": min(max_results, 100),
         "tweet.fields": "id,text,created_at,public_metrics,entities,lang",
@@ -88,13 +90,13 @@ def get_user_tweets(user_id, token, max_results=MAX_TWEETS):
 
 
 def get_followers(user_id, token, limit=MAX_FOLLOWERS):
-    url = f"https://api.twitter.com/2/users/{user_id}/followers"
+    url = f"https://api.twitter.com/2/users/{quote(str(user_id), safe='')}/followers"
     params = {"user.fields": "id,name,username,profile_image_url,verified,public_metrics", "max_results": limit}
     return safe_request(url, token, params)
 
 
 def get_following(user_id, token, limit=MAX_FOLLOWING):
-    url = f"https://api.twitter.com/2/users/{user_id}/following"
+    url = f"https://api.twitter.com/2/users/{quote(str(user_id), safe='')}/following"
     params = {"user.fields": "id,name,username,profile_image_url,verified,public_metrics", "max_results": limit}
     return safe_request(url, token, params)
 

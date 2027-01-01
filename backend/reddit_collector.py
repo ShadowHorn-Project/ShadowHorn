@@ -68,7 +68,7 @@ def extract_external_links(text):
 
 
 def fetch_trophies(username):
-    data, code = safe_get(f"/api/v1/user/{quote(username)}/trophies.json")
+    data, code = safe_get(f"/api/v1/user/{quote(str(username), safe='')}/trophies.json")
     if code != 200 or not data:
         return []
     trophies = data.get("data", {}).get("trophies", [])
@@ -76,7 +76,7 @@ def fetch_trophies(username):
 
 
 def fetch_user_info(username):
-    data, code = safe_get(f"/user/{quote(username)}/about.json")
+    data, code = safe_get(f"/user/{quote(str(username), safe='')}/about.json")
     if code != 200 or not data:
         return {}, code
     user = data.get("data", {})
@@ -101,7 +101,7 @@ def fetch_user_info(username):
 
 
 def fetch_posts(username, limit=50):
-    data, code = safe_get(f"/user/{quote(username)}/submitted.json?limit={limit}")
+    data, code = safe_get(f"/user/{quote(str(username), safe='')}/submitted.json?limit={limit}")
     if code != 200 or not data:
         return []
     posts = []
@@ -123,7 +123,7 @@ def fetch_posts(username, limit=50):
 
 
 def fetch_comments(username, limit=50):
-    data, code = safe_get(f"/user/{quote(username)}/comments.json?limit={limit}")
+    data, code = safe_get(f"/user/{quote(str(username), safe='')}/comments.json?limit={limit}")
     if code != 200 or not data:
         return []
     comments = []

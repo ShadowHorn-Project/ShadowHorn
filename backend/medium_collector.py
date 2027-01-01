@@ -208,9 +208,10 @@ def scrape_author_profile_html(username: str, session: requests.Session) -> Dict
         "error": None
     }
     
+    safe_user = quote(username.strip().lstrip("@"), safe="")
     try:
         # First, try to get articles from RSS feed (bypasses 403)
-        rss_url = f"https://medium.com/feed/@{username}"
+        rss_url = f"https://medium.com/feed/@{safe_user}"
         logging.info("Fetching RSS feed: %s", rss_url)
         
         rss_response = session.get(rss_url, headers=DEFAULT_HEADERS, timeout=15)
@@ -270,7 +271,7 @@ def scrape_author_profile_html(username: str, session: requests.Session) -> Dict
             logging.warning("RSS feed returned status %d", rss_response.status_code)
         
         # Now try to get additional profile info from HTML (may be blocked but worth trying)
-        html_url = f"https://medium.com/@{username}"
+        html_url = f"https://medium.com/@{safe_user}"
         logging.info("Attempting to fetch profile HTML from: %s", html_url)
         
         try:
@@ -395,7 +396,8 @@ def scrape_author_articles(username: str, session: requests.Session, limit: Opti
     }
     
     try:
-        rss_url = f"https://medium.com/feed/@{username}"
+        safe_user = quote(username.strip().lstrip("@"), safe="")
+        rss_url = f"https://medium.com/feed/@{safe_user}"
         response = session.get(rss_url, headers=DEFAULT_HEADERS, timeout=15)
         
         if response.status_code != 200:

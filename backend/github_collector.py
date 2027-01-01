@@ -7,6 +7,7 @@ Usage: collect_osint(username, token)
 import logging
 import time
 from datetime import datetime
+from urllib.parse import quote
 
 import requests
 
@@ -64,8 +65,12 @@ def safe_get(url, token, params=None):
     return {}, f"GitHub API returned HTTP {resp.status_code}.", 0
 
 
+def _enc_user(username):
+    return quote(str(username or "").strip().lstrip("@"), safe="")
+
+
 def collect_user(username, token):
-    data, warning, wait = safe_get(f"{BASE}/users/{username}", token)
+    data, warning, wait = safe_get(f"{BASE}/users/{_enc_user(username)}", token)
     if not isinstance(data, dict):
         return {}, warning, wait
     fields = [
@@ -79,7 +84,7 @@ def collect_user(username, token):
 
 def collect_top_repos(username, token):
     repos, warning, wait = safe_get(
-        f"{BASE}/users/{username}/repos", token, {"sort": "updated", "per_page": 15}
+        f"{BASE}/users/{_enc_user(username)}/repos", token, {"sort": "updated", "per_page": 15}
     )
     result = []
     if isinstance(repos, list):
@@ -102,7 +107,7 @@ def collect_top_repos(username, token):
 def collect_commit_emails(username, token):
     """Mine public PushEvent commits for real author emails and display names."""
     events, warning, wait = safe_get(
-        f"{BASE}/users/{username}/events/public", token, params={"per_page": 100}
+        f"{BASE}/users/{_enc_user(username)}/events/public", token, params={"per_page": 100}
     )
     emails = set()
     author_names = set()
@@ -127,10 +132,11 @@ def collect_commit_emails(username, token):
 
 def collect_gpg_and_ssh_keys(username, token):
     """Inspect public GPG keys (often exposing real emails) and SSH key count."""
-    gpg_raw, w1, wait1 = safe_get(f"{BASE}/users/{username}/gpg_keys", token)
+    enc = _enc_user(username)
+    gpg_raw, w1, wait1 = safe_get(f"{BASE}/users/{enc}/gpg_keys", token)
     if wait1 > 0 or (w1 and "rate limit" in w1.lower()):
         return {"gpg_key_ids": [], "gpg_emails": [], "ssh_key_count": 0}, w1, wait1
-    ssh_raw, w2, wait2 = safe_get(f"{BASE}/users/{username}/keys", token)
+    ssh_raw, w2, wait2 = safe_get(f"{BASE}/users/{enc}/keys", token)
 
     gpg_emails = set()
     gpg_key_ids = []
@@ -155,7 +161,7 @@ def collect_gpg_and_ssh_keys(username, token):
 
 def collect_gists(username, token):
     raw, warning, wait = safe_get(
-        f"{BASE}/users/{username}/gists", token, params={"per_page": 10}
+        f"{BASE}/users/{_enc_user(username)}/gists", token, params={"per_page": 10}
     )
     gists = []
     if isinstance(raw, list):
@@ -174,7 +180,7 @@ def collect_gists(username, token):
 
 def collect_followers_sample(username, token):
     data, warning, wait = safe_get(
-        f"{BASE}/users/{username}/followers", token, {"per_page": 10}
+        f"{BASE}/users/{_enc_user(username)}/followers", token, {"per_page": 10}
     )
     if not isinstance(data, list):
         return [], warning, wait
@@ -187,7 +193,7 @@ def collect_followers_sample(username, token):
 
 def collect_following_sample(username, token):
     data, warning, wait = safe_get(
-        f"{BASE}/users/{username}/following", token, {"per_page": 10}
+        f"{BASE}/users/{_enc_user(username)}/following", token, {"per_page": 10}
     )
     if not isinstance(data, list):
         return [], warning, wait
@@ -199,7 +205,7 @@ def collect_following_sample(username, token):
 
 
 def collect_orgs(username, token):
-    data, warning, wait = safe_get(f"{BASE}/users/{username}/orgs", token)
+    data, warning, wait = safe_get(f"{BASE}/users/{_enc_user(username)}/orgs", token)
     if not isinstance(data, list):
         return [], warning, wait
     return [

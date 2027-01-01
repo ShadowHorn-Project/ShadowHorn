@@ -122,6 +122,66 @@ class TestDomainRecon(unittest.TestCase):
         self.assertEqual(us["ips"], ["1.1.1.1"])
         self.assertEqual(len(us["endpoints"]), 2)
 
+    def test_ssrf_guards_ipv6_formatting_rdap_apex_and_dnssec(self):
+        import asyncio
+        import socket
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        # IPv6 bracket formatting
+        self.assertEqual(dr._format_host_for_url("2606:4700:4700::1111"), "[2606:4700:4700::1111]")
+        self.assertEqual(dr._format_host_for_url("1.1.1.1"), "1.1.1.1")
+        self.assertEqual(dr._format_host_for_url("example.com"), "example.com")
+
+        # Multi-label public suffix RDAP apex extraction
+        self.assertEqual(dr._extract_rdap_apex("api.example.co.uk"), "example.co.uk")
+        self.assertIsNone(dr._extract_rdap_apex("example.co.uk"))
+        self.assertEqual(dr._extract_rdap_apex("sub.example.com"), "example.com")
+
+        # Reject domains resolving to loopback/metadata/RFC1918 IPs
+        for private_ip in ("127.0.0.1", "169.254.169.254", "10.0.0.5", "::1"):
+            af = socket.AF_INET6 if ":" in private_ip else socket.AF_INET
+            fake_info = [(af, socket.SOCK_STREAM, 6, "", (private_ip, 443))]
+            with patch("socket.getaddrinfo", return_value=fake_info):
+                self.assertEqual(dr._resolve_public_ips_sync("evil.example"), [])
+                tls = dr.inspect_tls_sync("evil.example")
+                self.assertFalse(tls["available"])
+                self.assertEqual(tls["error"], "BlockedOrUnresolvableHost")
+
+        # Redirect from public host -> cloud metadata 169.254.169.254 must be blocked
+        class FakeResp:
+            def __init__(self, status, headers, url):
+                self.status = status
+                self.headers = headers
+                self.url = url
+                self.content = MagicMock()
+                self.content.read = AsyncMock(return_value=b"")
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+        fake_sess = MagicMock()
+        fake_sess.get.return_value = FakeResp(
+            302,
+            {"Location": "http://169.254.169.254/latest/meta-data/"},
+            "https://1.1.1.1/",
+        )
+        res = asyncio.run(dr._safe_get_with_redirects(fake_sess, "https://1.1.1.1/", {}))
+        self.assertIsNone(res)
+        self.assertEqual(fake_sess.get.call_count, 1)
+
+        # DNSSEC AD flag recognized on IPv6-only (AAAA) domains
+        async def fake_doh(_session, _domain, rrtype):
+            if rrtype == "AAAA":
+                return ["2606:4700:4700::1111"], True
+            return [], False
+
+        with patch.object(dr, "_doh_query", side_effect=fake_doh):
+            dns_res = asyncio.run(dr.enumerate_dns(MagicMock(), "ipv6only.example"))
+        self.assertTrue(dns_res["dnssec"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,7 @@ import ssl
 import time
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import aiohttp
 
@@ -42,6 +42,168 @@ MAX_SUBDOMAINS = 250
 MAX_INTERNETDB_IPS = 5
 MAX_LIVE_WEB_PROBES = 12
 MAX_BODY_BYTES = 65536
+MAX_REDIRECTS = 4
+
+# Common multi-label public suffixes for accurate RDAP apex resolution
+_MULTI_LABEL_PUBLIC_SUFFIXES = {
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au",
+    "co.nz", "net.nz", "org.nz", "govt.nz",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+    "com.br", "net.br", "org.br", "gov.br",
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+    "co.in", "net.in", "org.in", "gov.in", "ac.in", "nic.in",
+    "co.za", "org.za", "gov.za", "ac.za",
+    "com.mx", "org.mx", "gob.mx",
+    "com.tr", "org.tr", "gov.tr", "edu.tr",
+    "com.sg", "org.sg", "gov.sg", "edu.sg",
+    "co.kr", "or.kr", "go.kr", "ac.kr",
+    "com.hk", "org.hk", "gov.hk", "edu.hk",
+    "com.tw", "org.tw", "gov.tw", "edu.tw",
+    "com.pk", "org.pk", "gov.pk", "edu.pk",
+    "com.ar", "com.co", "com.my", "com.ph", "com.vn", "co.id", "co.il", "com.ua",
+}
+
+
+def _connector_family() -> int:
+    """Default to IPv4 inside Docker bridges where IPv6 egress stalls AAAA lookups."""
+    if (os.environ.get("SHADOWHORN_IPV6") or "").strip().lower() in ("1", "true", "yes"):
+        return 0
+    return socket.AF_INET
+
+
+def _format_host_for_url(host: str) -> str:
+    """Wrap raw IPv6 literals in brackets for valid http(s) URL authority formatting."""
+    clean = (host or "").strip().strip("[]")
+    if ":" in clean:
+        return f"[{clean}]"
+    return clean
+
+
+def _is_public_ip(ip_str: str) -> bool:
+    """Return True strictly for globally routable public IPv4/IPv6 addresses."""
+    try:
+        ip_obj = ipaddress.ip_address((ip_str or "").strip().strip("[]"))
+    except ValueError:
+        return False
+    return bool(
+        ip_obj.is_global
+        and not (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        )
+    )
+
+
+def _resolve_public_ips_sync(host: str, port: int = 443, family: int | None = None) -> list[tuple[int, str]]:
+    """Resolve host and return [(af_family, ip)] only if EVERY resolved IP is public.
+
+    Rejecting hosts with any non-public address prevents DNS-rebinding and
+    dual-homed internal/metadata SSRF (e.g. 127.0.0.1, 169.254.169.254, RFC1918).
+    """
+    clean = (host or "").strip().strip("[]")
+    if not clean:
+        return []
+    try:
+        ip_obj = ipaddress.ip_address(clean)
+        if not _is_public_ip(str(ip_obj)):
+            return []
+        af = socket.AF_INET6 if ip_obj.version == 6 else socket.AF_INET
+        return [(af, str(ip_obj))]
+    except ValueError:
+        pass
+
+    fam = _connector_family() if family is None else family
+    try:
+        infos = socket.getaddrinfo(clean, port, fam, socket.SOCK_STREAM)
+    except OSError:
+        return []
+
+    resolved: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for af, _socktype, _proto, _canon, sockaddr in infos:
+        ip_str = sockaddr[0]
+        if not _is_public_ip(ip_str):
+            logger.warning("SSRF guard blocked %s resolving to non-public IP %s", clean, ip_str)
+            return []
+        if ip_str not in seen:
+            seen.add(ip_str)
+            resolved.append((af, ip_str))
+    return resolved
+
+
+async def _host_is_public(host: str, port: int = 443) -> bool:
+    """Async SSRF guard verifying that a destination host resolves strictly to public IPs."""
+    clean = (host or "").strip().strip("[]")
+    if not clean:
+        return False
+    try:
+        ipaddress.ip_address(clean)
+        return _is_public_ip(clean)
+    except ValueError:
+        pass
+    resolved = await asyncio.to_thread(_resolve_public_ips_sync, clean, port)
+    return len(resolved) > 0
+
+
+async def _safe_get_with_redirects(
+    session: aiohttp.ClientSession,
+    url: str,
+    headers: dict[str, str],
+    *,
+    ssl_mode: Any = None,
+    timeout: aiohttp.ClientTimeout | None = None,
+    max_redirects: int = MAX_REDIRECTS,
+    max_bytes: int = MAX_BODY_BYTES,
+) -> tuple[int, str, dict[str, str], bytes] | None:
+    """Perform an SSRF-safe GET validating public IP resolution on every redirect hop."""
+    current = url
+    for _ in range(max_redirects + 1):
+        parsed = urlparse(current)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if not await _host_is_public(parsed.hostname, port):
+            logger.warning("SSRF guard blocked outbound probe to %s", current)
+            return None
+
+        req_kwargs: dict[str, Any] = {
+            "headers": headers,
+            "allow_redirects": False,
+        }
+        if ssl_mode is not None:
+            req_kwargs["ssl"] = ssl_mode
+        if timeout is not None:
+            req_kwargs["timeout"] = timeout
+
+        async with session.get(current, **req_kwargs) as resp:
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = resp.headers.get("Location") or resp.headers.get("location")
+                if not loc:
+                    raw = await resp.content.read(max_bytes)
+                    return resp.status, str(resp.url), dict(resp.headers), raw
+                current = urljoin(current, loc.strip())
+                continue
+            raw = await resp.content.read(max_bytes)
+            return resp.status, str(resp.url), dict(resp.headers), raw
+    return None
+
+
+def _extract_rdap_apex(domain: str) -> str | None:
+    """Return the registrable apex domain for RDAP fallback, respecting multi-label TLDs."""
+    labels = [p for p in (domain or "").strip().lower().rstrip(".").split(".") if p]
+    if len(labels) <= 2:
+        return None
+    last_two = ".".join(labels[-2:])
+    if last_two in _MULTI_LABEL_PUBLIC_SUFFIXES:
+        if len(labels) > 3:
+            return ".".join(labels[-3:])
+        return None
+    return last_two
 
 SECURITY_HEADERS = [
     ("strict-transport-security", "HSTS", 25),
@@ -472,7 +634,7 @@ async def enumerate_dns(session: aiohttp.ClientSession, domain: str) -> dict[str
     dnssec_validated = False
     for rt, (vals, ad) in zip(rrtypes, results[:-1]):
         records[rt] = vals[:20]
-        if rt == "A" and ad:
+        if ad and vals:
             dnssec_validated = True
 
     dmarc_vals, _ = results[-1]
@@ -629,9 +791,9 @@ async def probe_rdap(session: aiohttp.ClientSession, target: str, target_type: s
     headers = {"User-Agent": USER_AGENT, "Accept": "application/rdap+json, application/json"}
     candidates = [target]
     if target_type == "domain":
-        labels = target.split(".")
-        if len(labels) > 2:
-            candidates.append(".".join(labels[-2:]))
+        apex = _extract_rdap_apex(target)
+        if apex and apex != target:
+            candidates.append(apex)
 
     last_status = None
     for cand in candidates:
@@ -718,16 +880,37 @@ async def probe_internetdb_ip(session: aiohttp.ClientSession, ip: str) -> dict[s
 
 
 def inspect_tls_sync(host: str, port: int = 443, timeout: float = 5.0) -> dict[str, Any]:
-    """Inspect a host's live TLS certificate (issuer, expiry, SAN domains)."""
+    """Inspect a host's live TLS certificate (issuer, expiry, SAN domains) with SSRF protection."""
+    resolved = _resolve_public_ips_sync(host, port, family=_connector_family())
+    if not resolved:
+        return {"available": False, "error": "BlockedOrUnresolvableHost"}
+
     ctx = ssl.create_default_context()
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:
-            with ctx.wrap_socket(sock, server_hostname=host) as ssock:
-                cert = ssock.getpeercert()
-                cipher = ssock.cipher()
-                version = ssock.version()
-    except Exception as exc:
-        return {"available": False, "error": type(exc).__name__}
+    last_err: str | None = None
+    cert = None
+    cipher = None
+    version = None
+    for af, ip_addr in resolved[:2]:
+        try:
+            sock = socket.socket(af, socket.SOCK_STREAM)
+            sock.settimeout(timeout)
+            try:
+                sock.connect((ip_addr, port))
+                with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                    cert = ssock.getpeercert()
+                    cipher = ssock.cipher()
+                    version = ssock.version()
+                break
+            finally:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        except Exception as exc:
+            last_err = type(exc).__name__
+            continue
+    if cert is None:
+        return {"available": False, "error": last_err or "TLSHandshakeFailed"}
 
     subject = dict(x[0] for x in (cert.get("subject") or []) if x)
     issuer = dict(x[0] for x in (cert.get("issuer") or []) if x)
@@ -761,36 +944,39 @@ async def _probe_single_web_host(
     sem: asyncio.Semaphore,
     include_header_audit: bool = False,
 ) -> dict[str, Any] | None:
-    """Probe a single host over HTTPS/HTTP, reading bounded HTML for title & tech fingerprinting."""
+    """Probe a single host over HTTPS/HTTP with SSRF protection, reading bounded HTML for title & tech fingerprinting."""
     headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+    url_host = _format_host_for_url(host)
     async with sem:
         for scheme in ("https", "http"):
-            url = f"{scheme}://{host}/"
+            url = f"{scheme}://{url_host}/"
             try:
-                async with session.get(
+                fetched = await _safe_get_with_redirects(
+                    session,
                     url,
-                    headers=headers,
-                    allow_redirects=True,
-                    ssl=False,
+                    headers,
+                    ssl_mode=False,
                     timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=4.0),
-                ) as resp:
-                    raw_bytes = await resp.content.read(MAX_BODY_BYTES)
-                    body = raw_bytes.decode("utf-8", errors="ignore")
-                    resp_headers = dict(resp.headers)
-                    techs = detect_tech_stack(resp_headers, body)
-                    title = extract_html_title(body)
-                    entry: dict[str, Any] = {
-                        "host": host,
-                        "url": str(resp.url),
-                        "status_code": resp.status,
-                        "title": title,
-                        "server": resp_headers.get("Server") or resp_headers.get("server"),
-                        "content_type": (resp_headers.get("Content-Type") or "").split(";", 1)[0].strip() or None,
-                        "technologies": techs,
-                    }
-                    if include_header_audit:
-                        entry["audit"] = grade_security_headers(resp_headers)
-                    return entry
+                    max_bytes=MAX_BODY_BYTES,
+                )
+                if fetched is None:
+                    continue
+                status_code, final_url, resp_headers, raw_bytes = fetched
+                body = raw_bytes.decode("utf-8", errors="ignore")
+                techs = detect_tech_stack(resp_headers, body)
+                title = extract_html_title(body)
+                entry: dict[str, Any] = {
+                    "host": host,
+                    "url": final_url,
+                    "status_code": status_code,
+                    "title": title,
+                    "server": resp_headers.get("Server") or resp_headers.get("server"),
+                    "content_type": (resp_headers.get("Content-Type") or "").split(";", 1)[0].strip() or None,
+                    "technologies": techs,
+                }
+                if include_header_audit:
+                    entry["audit"] = grade_security_headers(resp_headers)
+                return entry
             except Exception:
                 continue
     return None
@@ -858,19 +1044,23 @@ async def probe_web_disclosures(session: aiohttp.ClientSession, target: str) -> 
     headers = {"User-Agent": USER_AGENT}
 
     async def _fetch_text(path: str) -> str | None:
+        url_host = _format_host_for_url(target)
         for scheme in ("https", "http"):
             try:
-                async with session.get(
-                    f"{scheme}://{target}{path}",
-                    headers=headers,
-                    allow_redirects=True,
+                fetched = await _safe_get_with_redirects(
+                    session,
+                    f"{scheme}://{url_host}{path}",
+                    headers,
                     timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=4.0),
-                ) as resp:
-                    if resp.status == 200:
-                        ct = (resp.headers.get("Content-Type") or "").lower()
-                        if "text/html" not in ct:
-                            raw = await resp.content.read(16384)
-                            return raw.decode("utf-8", errors="ignore")
+                    max_bytes=16384,
+                )
+                if fetched is None:
+                    continue
+                status_code, _final_url, resp_headers, raw = fetched
+                if status_code == 200:
+                    ct = (resp_headers.get("Content-Type") or resp_headers.get("content-type") or "").lower()
+                    if "text/html" not in ct:
+                        return raw.decode("utf-8", errors="ignore")
             except Exception:
                 continue
         return None
@@ -913,7 +1103,7 @@ async def recon_target_async(target: str, timeout: float = 18.0) -> dict[str, An
     clean_target, target_type = normalize_target(target)
     started = time.perf_counter()
 
-    family = 0 if (os.environ.get("SHADOWHORN_IPV6") or "").strip().lower() in ("1", "true", "yes") else socket.AF_INET
+    family = _connector_family()
     connector = aiohttp.TCPConnector(limit=30, ttl_dns_cache=300, family=family)
     client_timeout = aiohttp.ClientTimeout(total=timeout, sock_connect=min(timeout, 7.0), sock_read=timeout)
     async with aiohttp.ClientSession(connector=connector, timeout=client_timeout) as session:

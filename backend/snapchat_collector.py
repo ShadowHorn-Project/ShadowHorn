@@ -18,6 +18,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import requests
 
@@ -728,7 +729,7 @@ def fetch_stories_from_api(username: str, headers: Dict[str, str]) -> Optional[D
     """Fetch story data from Snapchat API."""
     try:
         api_endpoints = [
-            f"https://map.snapchat.com/web/getUserStories?username={username}",
+            f"https://map.snapchat.com/web/getUserStories?username={quote(username.strip().lstrip('@'), safe='')}",
         ]
         
         for endpoint in api_endpoints:
@@ -772,7 +773,7 @@ def fetch_user_stories(username: str) -> Tuple[List[str], Dict[str, Any]]:
     }
     
     try:
-        profile_url = f"https://www.snapchat.com/add/{normalized}"
+        profile_url = f"https://www.snapchat.com/add/{quote(normalized, safe='')}"
         response = SESSION.get(profile_url, headers=headers, timeout=10)
         
         if response.status_code == 200:
@@ -972,7 +973,7 @@ def search_snapchat_user(username: str) -> Optional[Dict[str, Any]]:
     headers["Referer"] = "https://www.snapchat.com"
     
     try:
-        user_url = f"https://www.snapchat.com/add/{normalized}"
+        user_url = f"https://www.snapchat.com/add/{quote(normalized, safe='')}"
         response = SESSION.get(user_url, headers=headers, timeout=10)
         
         if response.status_code == 200:
