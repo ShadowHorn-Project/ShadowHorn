@@ -24,13 +24,44 @@ var prodComposeYAML []byte
 
 const ProjectName = "shadowhorn"
 
+// PortPublisher represents a published host->container port mapping reported by `docker compose ps --format json`.
+type PortPublisher struct {
+	URL           string `json:"URL"`
+	TargetPort    int    `json:"TargetPort"`
+	PublishedPort int    `json:"PublishedPort"`
+	Protocol      string `json:"Protocol"`
+}
+
 // ServiceStatus describes one container managed by Docker Compose.
 type ServiceStatus struct {
-	Name    string `json:"Name"`
-	Service string `json:"Service"`
-	State   string `json:"State"`
-	Health  string `json:"Health"`
-	Status  string `json:"Status"`
+	Name       string          `json:"Name"`
+	Service    string          `json:"Service"`
+	State      string          `json:"State"`
+	Health     string          `json:"Health"`
+	Status     string          `json:"Status"`
+	Publishers []PortPublisher `json:"Publishers,omitempty"`
+}
+
+// PublishedFrontendPort inspects Docker Compose service statuses and returns
+// the host port currently published by the running frontend container (0 if unknown).
+func PublishedFrontendPort(services []ServiceStatus) int {
+	for _, s := range services {
+		svc := strings.ToLower(strings.TrimSpace(s.Service))
+		if svc != "frontend" && !strings.Contains(strings.ToLower(s.Name), "frontend") {
+			continue
+		}
+		for _, pub := range s.Publishers {
+			if pub.PublishedPort > 0 && (pub.TargetPort == 80 || pub.TargetPort == 0) {
+				return pub.PublishedPort
+			}
+		}
+		for _, pub := range s.Publishers {
+			if pub.PublishedPort > 0 {
+				return pub.PublishedPort
+			}
+		}
+	}
+	return 0
 }
 
 // HealthResponse mirrors ShadowHorn's /api/health payload.

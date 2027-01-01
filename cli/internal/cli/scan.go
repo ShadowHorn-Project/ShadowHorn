@@ -76,7 +76,7 @@ type apiClient struct {
 	http    *http.Client
 }
 
-func (a *App) resolveAPIBase(flagURL string) (string, *config.Config) {
+func (a *App) resolveAPIBase(ctx context.Context, flagURL string) (string, *config.Config) {
 	var cfg *config.Config
 	if config.Exists(a.HomeDir) {
 		loaded, err := config.Load(a.HomeDir)
@@ -93,9 +93,24 @@ func (a *App) resolveAPIBase(flagURL string) (string, *config.Config) {
 		return u, cfg
 	}
 	if cfg != nil {
-		return strings.TrimRight(cfg.UIURL(), "/"), cfg
+		return strings.TrimRight(a.liveUIURL(ctx, cfg), "/"), cfg
 	}
 	return "http://127.0.0.1:8080", nil
+}
+
+func backendFallbackURL(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	apiPort := cfg.APIPort
+	if apiPort <= 0 {
+		apiPort = config.DefaultAPIPort
+	}
+	host := cfg.BindAddress
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("http://%s:%d", host, apiPort)
 }
 
 func tryLogin(ctx context.Context, client *apiClient, baseURL, user, pass string) (token string, mustChange bool, statusCode int, err error) {
@@ -144,7 +159,7 @@ func (a *App) cmdLogin(ctx context.Context, args []string) error {
 		return err
 	}
 
-	baseURL, cfg := a.resolveAPIBase(*apiURL)
+	baseURL, cfg := a.resolveAPIBase(ctx, *apiURL)
 	user := strings.TrimSpace(*userFlag)
 	if user == "" && cfg != nil {
 		user = cfg.Username
@@ -175,6 +190,13 @@ func (a *App) cmdLogin(ctx context.Context, args []string) error {
 		http:    &http.Client{Timeout: 30 * time.Second},
 	}
 	tok, mustChange, statusCode, err := tryLogin(ctx, client, baseURL, user, pass)
+	if err != nil && strings.TrimSpace(*apiURL) == "" {
+		if fb := backendFallbackURL(cfg); fb != "" && fb != baseURL {
+			if tok2, mc2, sc2, err2 := tryLogin(ctx, client, fb, user, pass); err2 == nil {
+				baseURL, tok, mustChange, statusCode, err = fb, tok2, mc2, sc2, nil
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -194,7 +216,7 @@ func (a *App) cmdLogin(ctx context.Context, args []string) error {
 	}
 	if parsed, pErr := url.Parse(baseURL); pErr == nil && parsed.Port() != "" {
 		var p int
-		if _, scanErr := fmt.Sscanf(parsed.Port(), "%d", &p); scanErr == nil && p >= 1 && p <= 65535 {
+		if _, scanErr := fmt.Sscanf(parsed.Port(), "%d", &p); scanErr == nil && p >= 1 && p <= 65535 && p != cfg.APIPort {
 			cfg.Port = p
 		}
 	}
@@ -204,7 +226,8 @@ func (a *App) cmdLogin(ctx context.Context, args []string) error {
 }
 
 func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, flagPass, flagToken string) (*apiClient, string, error) {
-	baseURL, cfg := a.resolveAPIBase(flagURL)
+	baseURL, cfg := a.resolveAPIBase(ctx, flagURL)
+	uiBaseURL := baseURL
 	client := &apiClient{
 		baseURL: baseURL,
 		http:    &http.Client{Timeout: 120 * time.Second},
@@ -212,11 +235,11 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 
 	if tok := strings.TrimSpace(flagToken); tok != "" {
 		client.token = tok
-		return client, baseURL, nil
+		return client, uiBaseURL, nil
 	}
 	if tok := strings.TrimSpace(os.Getenv("SHADOWHORN_TOKEN")); tok != "" {
 		client.token = tok
-		return client, baseURL, nil
+		return client, uiBaseURL, nil
 	}
 
 	explicitPass := flagPass != "" || os.Getenv("SHADOWHORN_PASS") != ""
@@ -242,8 +265,16 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 	}
 
 	tok, mustChange, statusCode, err := tryLogin(ctx, client, baseURL, user, pass)
+	if err != nil && strings.TrimSpace(flagURL) == "" {
+		if fb := backendFallbackURL(cfg); fb != "" && fb != baseURL {
+			if tok2, mc2, sc2, err2 := tryLogin(ctx, client, fb, user, pass); err2 == nil {
+				baseURL, tok, mustChange, statusCode, err = fb, tok2, mc2, sc2, nil
+				client.baseURL = fb
+			}
+		}
+	}
 	if err != nil {
-		return nil, baseURL, err
+		return nil, uiBaseURL, err
 	}
 
 	// If saved config password is stale (e.g. user changed it in the Web UI),

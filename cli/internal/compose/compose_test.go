@@ -11,7 +11,7 @@ import (
 
 func TestParsePsJSON(t *testing.T) {
 	ndjson := "{\"Name\":\"shadowhorn-backend-1\",\"Service\":\"backend\",\"State\":\"running\",\"Health\":\"healthy\",\"Status\":\"Up 2 minutes\"}\n" +
-		"{\"Name\":\"shadowhorn-frontend-1\",\"Service\":\"frontend\",\"State\":\"running\",\"Health\":\"\",\"Status\":\"Up 2 minutes\"}\n"
+		"{\"Name\":\"shadowhorn-frontend-1\",\"Service\":\"frontend\",\"State\":\"running\",\"Health\":\"\",\"Status\":\"Up 2 minutes\",\"Publishers\":[{\"URL\":\"127.0.0.1\",\"TargetPort\":80,\"PublishedPort\":8000,\"Protocol\":\"tcp\"}]}\n"
 
 	got, err := ParsePsJSON(ndjson)
 	if err != nil {
@@ -19,6 +19,9 @@ func TestParsePsJSON(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Service != "backend" || got[0].Health != "healthy" {
 		t.Fatalf("unexpected ndjson parse result: %+v", got)
+	}
+	if p := PublishedFrontendPort(got); p != 8000 {
+		t.Fatalf("PublishedFrontendPort = %d, want 8000", p)
 	}
 
 	arr := `[{"Name":"shadowhorn-mongo-1","Service":"mongo","State":"running","Health":"healthy","Status":"Up 5m"}]`

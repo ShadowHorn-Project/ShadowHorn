@@ -131,6 +131,26 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	}
 }
 
+// liveUIURL returns the real Web UI URL, preferring the actual published host
+// port of the running frontend container if config.json drifted out of sync.
+func (a *App) liveUIURL(ctx context.Context, cfg *config.Config) string {
+	if cfg == nil {
+		return "http://127.0.0.1:8080"
+	}
+	if a.RT != nil {
+		if svcs, err := a.RT.Ps(ctx, cfg); err == nil {
+			if livePort := compose.PublishedFrontendPort(svcs); livePort > 0 && livePort != cfg.Port {
+				host := cfg.BindAddress
+				if host == "" || host == "0.0.0.0" || host == "::" {
+					host = "localhost"
+				}
+				return fmt.Sprintf("http://%s:%d", host, livePort)
+			}
+		}
+	}
+	return cfg.UIURL()
+}
+
 func (a *App) cmdSmartLaunch(ctx context.Context) error {
 	if !config.Exists(a.HomeDir) {
 		return a.cmdInit(ctx, nil)
@@ -144,7 +164,7 @@ func (a *App) cmdSmartLaunch(ctx context.Context) error {
 	if hr, err := a.HealthFunc(ctx, cfg.HealthURL()); err == nil && hr.Status == "ok" {
 		a.printBanner()
 		fmt.Fprintf(a.Out, "  Status   : running & healthy (database: %s)\n", hr.Database)
-		fmt.Fprintf(a.Out, "  Web UI   : %s\n", cfg.UIURL())
+		fmt.Fprintf(a.Out, "  Web UI   : %s\n", a.liveUIURL(ctx, cfg))
 		fmt.Fprintf(a.Out, "  API      : %s\n", cfg.HealthURL())
 		fmt.Fprintf(a.Out, "  Config   : %s\n\n", a.HomeDir)
 		fmt.Fprintf(a.Out, "  Tip: run `shadowhorn stop`, `shadowhorn logs -f`, or `shadowhorn creds`.\n")
@@ -376,7 +396,7 @@ func (a *App) cmdStatus(ctx context.Context, _ []string) error {
 	}
 	a.printBanner()
 	fmt.Fprintf(a.Out, "  Config : %s\n", config.ConfigPath(a.HomeDir))
-	fmt.Fprintf(a.Out, "  Web UI : %s\n", cfg.UIURL())
+	fmt.Fprintf(a.Out, "  Web UI : %s\n", a.liveUIURL(ctx, cfg))
 	if cfg.SourceDir != "" {
 		fmt.Fprintf(a.Out, "  Mode   : local source (%s)\n", cfg.SourceDir)
 	} else {
