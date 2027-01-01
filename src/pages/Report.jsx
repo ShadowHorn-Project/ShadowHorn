@@ -237,7 +237,8 @@ const Report = () => {
     if (!ctiReport) return;
     setCtiLoading(true);
     try {
-      const endpoint = ctiReport.report_type === "investigation" ? "/api/report/cti/investigation/pdf" : "/api/report/cti/ioc/pdf";
+      const isInvestigation = ctiReport.report_type === "investigation" || ctiReport.type === "investigation";
+      const endpoint = isInvestigation ? "/api/report/cti/investigation/pdf" : "/api/report/cti/ioc/pdf";
       const res = await authFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -662,7 +663,32 @@ const Report = () => {
             )}
 
             {/* CTI Report Content */}
-            {reportMode === "cti" && ctiReport && (
+            {reportMode === "cti" && ctiReport && (() => {
+              const isInv = ctiReport.report_type === "investigation" || ctiReport.type === "investigation";
+              const isIoc = ctiReport.report_type === "ioc_deep_dive" || ctiReport.type === "ioc";
+              const sevDist = ctiReport.severity_distribution || ctiReport.stats?.severity_distribution || null;
+              const breakdown =
+                (typeof ctiReport.threat_score === "object" ? ctiReport.threat_score?.breakdown : null) ||
+                ctiReport.score_breakdown?.breakdown ||
+                null;
+              const summaryText =
+                typeof ctiReport.executive_summary === "string"
+                  ? ctiReport.executive_summary
+                  : ctiReport.executive_summary?.summary || "";
+              const totalIocs = ctiReport.meta?.total_iocs ?? ctiReport.stats?.total_iocs ?? 0;
+              const avgScore = ctiReport.meta?.average_score ?? ctiReport.stats?.avg_score ?? 0;
+              const iocScore =
+                ctiReport.meta?.score ??
+                (typeof ctiReport.threat_score === "number" ? ctiReport.threat_score : ctiReport.threat_score?.score) ??
+                0;
+              const riskLabel = (
+                ctiReport.meta?.risk_level ||
+                ctiReport.meta?.severity ||
+                ctiReport.severity ||
+                "unknown"
+              ).toLowerCase();
+
+              return (
               <div className="flex-1 overflow-y-auto">
                 <div className={`px-6 py-5 border-b ${borderCls}`}>
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -671,37 +697,37 @@ const Report = () => {
                         CTI Assessment Report
                       </span>
                       <h1 className="text-xl font-semibold mt-0.5">
-                        {ctiReport.report_type === "investigation" ? ctiReport.meta?.investigation_name : ctiReport.meta?.ioc}
+                        {isInv ? ctiReport.meta?.investigation_name : ctiReport.meta?.ioc}
                       </h1>
                       <p className={`text-[12px] mt-0.5 ${mutedCls}`}>
                         Generated {new Date(ctiReport.meta?.generated_at).toLocaleString()}
                       </p>
                     </div>
                     <div className="flex gap-2">
-                      {ctiReport.report_type === "investigation" && (
+                      {isInv && (
                         <>
                           <div className={`px-3 py-1.5 rounded-md border ${subtleBoxCls}`}>
                             <div className={`text-[10px] uppercase ${mutedCls}`}>IOCs</div>
-                            <div className="font-mono font-semibold text-[15px]">{ctiReport.meta?.total_iocs || 0}</div>
+                            <div className="font-mono font-semibold text-[15px]">{totalIocs}</div>
                           </div>
                           <div className={`px-3 py-1.5 rounded-md border ${subtleBoxCls}`}>
                             <div className={`text-[10px] uppercase ${mutedCls}`}>Avg Score</div>
-                            <div className="font-mono font-semibold text-[15px]">{ctiReport.meta?.average_score || 0}</div>
+                            <div className="font-mono font-semibold text-[15px]">{avgScore}</div>
                           </div>
                         </>
                       )}
-                      {ctiReport.report_type === "ioc_deep_dive" && (
+                      {isIoc && (
                         <div className={`px-3 py-1.5 rounded-md border ${subtleBoxCls}`}>
                           <div className={`text-[10px] uppercase ${mutedCls}`}>Score</div>
-                          <div className={`font-mono font-semibold text-[15px] ${(SEVERITY_CONFIG[ctiReport.meta?.severity] || SEVERITY_CONFIG.unknown).text}`}>
-                            {ctiReport.meta?.score || 0}/100
+                          <div className={`font-mono font-semibold text-[15px] ${(SEVERITY_CONFIG[riskLabel] || SEVERITY_CONFIG.unknown).text}`}>
+                            {iocScore}/100
                           </div>
                         </div>
                       )}
                       <div className={`px-3 py-1.5 rounded-md border ${subtleBoxCls}`}>
                         <div className={`text-[10px] uppercase ${mutedCls}`}>Risk</div>
-                        <div className={`font-mono font-semibold text-[15px] ${(SEVERITY_CONFIG[(ctiReport.meta?.risk_level || ctiReport.meta?.severity || "").toLowerCase()] || SEVERITY_CONFIG.unknown).text}`}>
-                          {(ctiReport.meta?.risk_level || ctiReport.meta?.severity || "N/A").toUpperCase()}
+                        <div className={`font-mono font-semibold text-[15px] ${(SEVERITY_CONFIG[riskLabel] || SEVERITY_CONFIG.unknown).text}`}>
+                          {riskLabel.toUpperCase()}
                         </div>
                       </div>
                     </div>
@@ -710,15 +736,16 @@ const Report = () => {
 
                 <div className="p-6 space-y-5">
                   <SectionCard title="Executive Summary" isDark={isDark}>
-                    <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{ctiReport.executive_summary?.summary}</p>
+                    <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{summaryText}</p>
                   </SectionCard>
 
-                  {ctiReport.severity_distribution && (
+                  {sevDist && (
                     <SectionCard title="Severity Distribution" isDark={isDark}>
                       <div className="space-y-3">
-                        {["critical", "high", "medium", "low", "clean"].map((sev) => {
-                          const count = ctiReport.severity_distribution[sev] || 0;
-                          const total = ctiReport.meta?.total_iocs || 1;
+                        {["critical", "high", "medium", "low", "clean", "unknown"].map((sev) => {
+                          const count = sevDist[sev] || 0;
+                          if (sev === "unknown" && count === 0) return null;
+                          const total = totalIocs || 1;
                           const pct = Math.round((count / total) * 100);
                           const sc = SEVERITY_CONFIG[sev] || SEVERITY_CONFIG.unknown;
                           return (
@@ -737,10 +764,10 @@ const Report = () => {
                     </SectionCard>
                   )}
 
-                  {ctiReport.threat_score?.breakdown && Object.keys(ctiReport.threat_score.breakdown).length > 0 && (
+                  {breakdown && Object.keys(breakdown).length > 0 && (
                     <SectionCard title="Score Breakdown" isDark={isDark}>
                       <div className="space-y-3">
-                        {Object.entries(ctiReport.threat_score.breakdown)
+                        {Object.entries(breakdown)
                           .sort((a, b) => b[1] - a[1])
                           .map(([src, srcScore]) => (
                             <div key={src}>
@@ -769,11 +796,13 @@ const Report = () => {
                     <SectionCard title="Key Findings" isDark={isDark}>
                       <div className="space-y-2">
                         {ctiReport.key_findings.map((f, i) => {
-                          const sc = SEVERITY_CONFIG[f.severity] || SEVERITY_CONFIG.unknown;
+                          const text = typeof f === "string" ? f : f?.text || "";
+                          const sevKey = typeof f === "string" ? riskLabel : f?.severity;
+                          const sc = SEVERITY_CONFIG[sevKey] || SEVERITY_CONFIG.unknown;
                           return (
                             <div key={i} className="flex items-start gap-2.5 text-[13px]">
                               <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${sc.bar}`} />
-                              <span className={isDark ? "text-zinc-200" : "text-zinc-800"}>{f.text}</span>
+                              <span className={isDark ? "text-zinc-200" : "text-zinc-800"}>{text}</span>
                             </div>
                           );
                         })}
@@ -816,11 +845,16 @@ const Report = () => {
                   {ctiReport.source_findings?.length > 0 && (
                     <SectionCard title={`Source Analysis (${ctiReport.source_findings.length})`} isDark={isDark}>
                       <div className="space-y-3">
-                        {ctiReport.source_findings.map((sf, i) => (
+                        {ctiReport.source_findings.map((sf, i) => {
+                          const hl = sf.highlights || Object.fromEntries(
+                            Object.entries(sf).filter(([k]) => !["source", "key", "status", "highlights"].includes(k))
+                          );
+                          return (
                           <div key={i} className={`rounded-md border p-3.5 ${subtleBoxCls}`}>
                             <div className="flex items-center gap-2 mb-2">
                               {SOURCE_ICONS[sf.key] && <img src={SOURCE_ICONS[sf.key]} alt="" className="w-4 h-4 rounded-sm" />}
                               <span className="font-semibold text-[13px]">{sf.source}</span>
+                              {sf.status && (
                               <Pill
                                 className={
                                   sf.status === "malicious" || sf.status === "abusive"
@@ -832,20 +866,23 @@ const Report = () => {
                               >
                                 {sf.status}
                               </Pill>
+                              )}
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[12px]">
-                              {Object.entries(sf.highlights || {}).map(([k, v]) => {
-                                if (v === null || v === undefined || String(v).toLowerCase() === "none" || String(v) === "0" || String(v).toLowerCase() === "no") return null;
+                              {Object.entries(hl).map(([k, v]) => {
+                                if (v === null || v === undefined || String(v).toLowerCase() === "none" || String(v) === "0" || String(v).toLowerCase() === "no" || (Array.isArray(v) && v.length === 0)) return null;
+                                const displayVal = Array.isArray(v) ? v.join(", ") : String(v);
                                 return (
                                   <div key={k} className="flex gap-2">
                                     <span className={`shrink-0 ${mutedCls}`}>{k}:</span>
-                                    <span className="font-mono truncate">{String(v)}</span>
+                                    <span className="font-mono truncate">{displayVal}</span>
                                   </div>
                                 );
                               })}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </SectionCard>
                   )}
@@ -879,18 +916,28 @@ const Report = () => {
                   {ctiReport.recommendations?.length > 0 && (
                     <SectionCard title="Recommendations" isDark={isDark}>
                       <div className="space-y-2.5">
-                        {ctiReport.recommendations.map((rec, i) => (
-                          <div key={i} className="flex items-start gap-2.5 text-[13px]">
-                            <Pill className={getPriorityStyle(rec.priority)}>{rec.priority}</Pill>
-                            <span className={mutedCls}>{rec.action}</span>
-                          </div>
-                        ))}
+                        {ctiReport.recommendations.map((rec, i) => {
+                          const action = typeof rec === "string" ? rec : rec?.action || "";
+                          const priority =
+                            typeof rec === "string"
+                              ? action.startsWith("URGENT") || action.startsWith("CRITICAL")
+                                ? "HIGH"
+                                : "MEDIUM"
+                              : rec?.priority || "MEDIUM";
+                          return (
+                            <div key={i} className="flex items-start gap-2.5 text-[13px]">
+                              <Pill className={getPriorityStyle(priority)}>{priority}</Pill>
+                              <span className={mutedCls}>{action}</span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </SectionCard>
                   )}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* OSINT Empty State */}
             {reportMode === "osint" && !report && (
