@@ -1,4 +1,5 @@
 import os
+import sys
 import base64
 import hashlib
 import hmac
@@ -156,20 +157,48 @@ def get_initial_password() -> str:
     return env_pw if env_pw else DEFAULT_PASSWORD
 
 
+def _print_initial_credentials_banner(username: str, password: str, from_env: bool) -> None:
+    """Print a clean, ASCII-safe one-time initial credentials banner to stdout."""
+    source_note = (
+        "SHADOWHORN_INIT_PASSWORD (CLI users: run `shadowhorn creds --reveal` anytime)"
+        if from_env
+        else "default initial password (override via SHADOWHORN_INIT_PASSWORD)"
+    )
+    lines = [
+        "",
+        "============================================================",
+        "  ShadowHorn First-Time Setup — Initial Admin Credentials",
+        "============================================================",
+        f"  Username : {username}",
+        f"  Password : {password}",
+        f"  Source   : {source_note}",
+        "  Note     : Password rotation is required on first login.",
+        "             This message is printed once on initial setup",
+        "             and will not appear on subsequent restarts.",
+        "============================================================",
+        "",
+    ]
+    print("\n".join(lines), file=sys.stdout, flush=True)
+
+
 def ensure_default_user():
     """Create default user if no users exist in the database."""
     coll = get_auth_collection()
     coll.create_index("username", unique=True)
     if coll.count_documents({}) == 0:
+        env_pw = (os.environ.get("SHADOWHORN_INIT_PASSWORD") or "").strip()
+        initial_pw = env_pw if env_pw else DEFAULT_PASSWORD
         try:
             coll.insert_one({
                 "username": DEFAULT_USERNAME,
-                "password": hash_password(get_initial_password()),
+                "password": hash_password(initial_pw),
                 "must_change_password": True,
                 "created_at": int(time.time()),
             })
         except Exception:
-            pass
+            # Another Gunicorn worker already seeded the user concurrently.
+            return
+        _print_initial_credentials_banner(DEFAULT_USERNAME, initial_pw, from_env=bool(env_pw))
 
 
 def reset_user_password(username: str, new_password: str, must_change: bool = True) -> bool:

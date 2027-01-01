@@ -115,15 +115,49 @@ class TestAuthHardening(unittest.TestCase):
         fake_coll = MagicMock()
         fake_coll.count_documents.return_value = 0
 
+        import io
+        buf = io.StringIO()
         with patch.dict(os.environ, {"SHADOWHORN_INIT_PASSWORD": "GenPass!987654"}):
             with patch("auth.get_auth_collection", return_value=fake_coll):
-                auth.ensure_default_user()
+                with patch("sys.stdout", buf):
+                    auth.ensure_default_user()
 
         fake_coll.insert_one.assert_called_once()
         inserted = fake_coll.insert_one.call_args[0][0]
         self.assertEqual(inserted["username"], auth.DEFAULT_USERNAME)
         self.assertTrue(inserted["must_change_password"])
         self.assertTrue(auth.verify_password("GenPass!987654", inserted["password"]))
+        out = buf.getvalue()
+        self.assertIn("ShadowHorn First-Time Setup", out)
+        self.assertIn(auth.DEFAULT_USERNAME, out)
+        self.assertIn("GenPass!987654", out)
+        self.assertIn("shadowhorn creds --reveal", out)
+
+    def test_ensure_default_user_silent_on_subsequent_restart(self):
+        fake_coll = MagicMock()
+        fake_coll.count_documents.return_value = 1
+
+        import io
+        buf = io.StringIO()
+        with patch("auth.get_auth_collection", return_value=fake_coll):
+            with patch("sys.stdout", buf):
+                auth.ensure_default_user()
+
+        fake_coll.insert_one.assert_not_called()
+        self.assertEqual(buf.getvalue(), "")
+
+    def test_ensure_default_user_silent_on_duplicate_worker_race(self):
+        fake_coll = MagicMock()
+        fake_coll.count_documents.return_value = 0
+        fake_coll.insert_one.side_effect = RuntimeError("E11000 duplicate key")
+
+        import io
+        buf = io.StringIO()
+        with patch("auth.get_auth_collection", return_value=fake_coll):
+            with patch("sys.stdout", buf):
+                auth.ensure_default_user()
+
+        self.assertEqual(buf.getvalue(), "")
 
     def test_reset_user_password_upserts_and_validates(self):
         fake_coll = MagicMock()
