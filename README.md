@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="src/assets/README_imgs/githubreadme.png" alt="ShadowHorn" width="68%" />
+  <img src="src/assets/README_imgs/githubreadme.png" alt="ShadowHorn" width="52%" />
 
   <h1>ShadowHorn</h1>
 
@@ -7,10 +7,11 @@
 
   <p>
     <a href="https://shadowhorn-project.github.io/">Website &amp; Docs</a> &middot;
-    <a href="#why-shadowhorn">Why ShadowHorn</a> &middot;
+    <a href="#see-it-in-action">Preview</a> &middot;
     <a href="#quick-start">Quick Start</a> &middot;
-    <a href="#cli-reference">CLI</a> &middot;
+    <a href="#why-shadowhorn">Comparison</a> &middot;
     <a href="#capabilities">Capabilities</a> &middot;
+    <a href="#cli-reference">CLI</a> &middot;
     <a href="#optional-api-keys">API Keys</a> &middot;
     <a href="#security-architecture">Security</a> &middot;
     <a href="https://discord.gg/AxBskSe5Yb">Discord</a>
@@ -24,6 +25,89 @@
     <a href="https://discord.gg/AxBskSe5Yb"><img src="https://img.shields.io/badge/Discord-Shadow%20HNR-5865F2" alt="Discord" /></a>
   </p>
 </div>
+
+---
+
+## See It in Action
+
+### 1. Live-Streaming CLI Recon & Auto-Correlation
+Run a single command (`shadowhorn scan torvalds --correlate --open`) to hunt **454+ platforms in real time**, extract emails/domains/locations, pivot into infrastructure & threat intelligence, and link everything into a scored investigation case:
+
+<div align="center">
+  <img src="src/assets/README_imgs/cli-demo.png" alt="ShadowHorn CLI live-streaming OSINT and correlation output on Kali Linux" width="92%" />
+</div>
+
+### 2. Interactive Entity Graph (Node Visualization)
+The `--open` flag drops you straight into the live **Entity Graph** — featuring crisp SVG brand logos, orthogonal tidy trees, live one-click pivots, AI-inferred links, exposed ports/CVEs, and a full investigation audit trail:
+
+<div align="center">
+  <img src="src/assets/README_imgs/node-visualization.png" alt="ShadowHorn Interactive Entity Graph correlating accounts, email, domains, IPs, open ports, CVEs, and AI-inferred links" width="96%" />
+</div>
+
+---
+
+## Quick Start
+
+### Option 1: One-Line Go CLI Installer (Recommended — Linux, Kali, macOS, Windows)
+
+Only requires [Docker](https://docs.docker.com/get-docker/) (on Linux/Kali, `shadowhorn` also offers guided Docker & Compose v2 setup via `shadowhorn doctor --fix`). All release downloads are **fail-closed SHA-256 verified over TLS 1.2+**.
+
+**Linux / Kali / macOS:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/ShadowHorn-Project/ShadowHorn/main/scripts/install.sh | sh
+shadowhorn
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/ShadowHorn-Project/ShadowHorn/main/scripts/install.ps1 | iex
+shadowhorn
+```
+
+On first launch, `shadowhorn` runs a quick setup wizard, generates a unique 256-bit `JWT_SECRET` and random initial password in `~/.shadowhorn/` (`0600`), starts the Docker stack, waits for `/api/health`, and opens **`http://127.0.0.1:8080`**.
+
+> **First-Time Credentials:** Default username is `shadowhorn`.
+> - Installed via CLI? Run `shadowhorn creds --reveal` to view your generated password.
+> - Changed your password in the Web UI? Run `shadowhorn login` once to sync the CLI.
+> - Forgot your password? Run `shadowhorn creds reset` (or `shadowhorn creds reset --pass <newpass>`).
+
+### Terminal-to-Graph Commands
+
+```bash
+# Live-streaming username hunt + automatic cross-entity correlation + open Entity Graph
+shadowhorn scan torvalds --correlate --open
+
+# Ultra-fast API-only scan (94 JSON API platforms, zero HTML noise) + save JSON report
+shadowhorn scan torvalds --fast --high-only --out torvalds.json
+
+# Attack-surface recon on a domain or public IP
+shadowhorn scan scanme.nmap.org --open
+
+# Email intelligence (SPF/DMARC, Gravatar, PGP, breaches, HudsonRock stealers)
+shadowhorn scan security@example.com --open
+
+# Instant CVE / Hash / IP Threat Intelligence lookup (NVD, CISA KEV, EPSS, feeds)
+shadowhorn scan CVE-2021-44228 --json
+
+# Full correlated Unified Target Profile + AI brief + persistent Graph Case
+shadowhorn profile torvalds --hint kernel.org --open
+```
+
+### Option 2: Docker Compose (Build from Source)
+
+```bash
+git clone https://github.com/ShadowHorn-Project/ShadowHorn.git
+cd ShadowHorn
+docker compose up -d --build
+```
+
+Open `http://127.0.0.1:8080`. On first database initialization, the backend container prints a one-time initial credentials banner in logs (`shadowhorn` / `ShadowHorn@2026` unless `SHADOWHORN_INIT_PASSWORD` is set in `.env`; password rotation is enforced on first login).
+
+> **Tip (Local Dev / Kali Source Mode):** To manage a local git clone with the CLI (rebuilding locally without GHCR pulls), run:
+> ```bash
+> shadowhorn config set source_dir "$HOME/ShadowHorn"
+> shadowhorn start --build
+> ```
 
 ---
 
@@ -55,79 +139,6 @@ Most OSINT tools stop at a flat list of links. **ShadowHorn** replaces a fragmen
 
 ---
 
-## Quick Start
-
-### Option 1: One-Line Go CLI Installer (Recommended — Linux, Kali, macOS, Windows)
-
-Only requires [Docker](https://docs.docker.com/get-docker/) (on Linux/Kali, `shadowhorn` also offers guided Docker & Compose v2 setup via `shadowhorn doctor --fix`). All release downloads are **fail-closed SHA-256 verified over TLS 1.2+**.
-
-**Linux / Kali / macOS:**
-```bash
-curl -fsSL https://raw.githubusercontent.com/ShadowHorn-Project/ShadowHorn/main/scripts/install.sh | sh
-shadowhorn
-```
-
-**Windows (PowerShell):**
-```powershell
-irm https://raw.githubusercontent.com/ShadowHorn-Project/ShadowHorn/main/scripts/install.ps1 | iex
-shadowhorn
-```
-
-On first launch, `shadowhorn` runs a quick setup wizard, generates a unique 256-bit `JWT_SECRET` and random initial password in `~/.shadowhorn/` (`0600`), starts the Docker stack, waits for `/api/health`, and opens **`http://127.0.0.1:8080`**.
-
-> **First-Time Credentials:** Default username is `shadowhorn`.
-> - Installed via CLI? Run `shadowhorn creds --reveal` to view your generated password.
-> - Changed your password in the Web UI? Run `shadowhorn login` once to sync the CLI.
-> - Forgot your password? Run `shadowhorn creds reset` (or `shadowhorn creds reset --pass <newpass>`).
-
----
-
-### Terminal-to-Graph in One Command
-
-```bash
-# Live-streaming username hunt + automatic cross-entity correlation + open Entity Graph
-shadowhorn scan torvalds --correlate --open
-
-# Ultra-fast API-only scan (94 JSON API platforms, zero HTML noise) + save JSON report
-shadowhorn scan torvalds --fast --high-only --out torvalds.json
-
-# Attack-surface recon on a domain or public IP
-shadowhorn scan scanme.nmap.org --open
-
-# Email intelligence (SPF/DMARC, Gravatar, PGP, breaches, HudsonRock stealers)
-shadowhorn scan security@example.com --open
-
-# Instant CVE / Hash / IP Threat Intelligence lookup (NVD, CISA KEV, EPSS, feeds)
-shadowhorn scan CVE-2021-44228 --json
-
-# Full correlated Unified Target Profile + AI brief + persistent Graph Case
-shadowhorn profile torvalds --hint kernel.org --open
-```
-
-<div align="center">
-  <img src="src/assets/README_imgs/cli-demo.png" alt="ShadowHorn CLI live streaming OSINT and correlation output on Kali Linux" width="90%" />
-</div>
-
----
-
-### Option 2: Docker Compose (Build from Source)
-
-```bash
-git clone https://github.com/ShadowHorn-Project/ShadowHorn.git
-cd ShadowHorn
-docker compose up -d --build
-```
-
-Open `http://127.0.0.1:8080`. On first database initialization, the backend container prints a one-time initial credentials banner in logs (`shadowhorn` / `ShadowHorn@2026` unless `SHADOWHORN_INIT_PASSWORD` is set in `.env`; password rotation is enforced on first login).
-
-> **Tip (Local Dev / Kali Source Mode):** To manage a local git clone with the CLI (rebuilding locally without GHCR pulls), run:
-> ```bash
-> shadowhorn config set source_dir "$HOME/ShadowHorn"
-> shadowhorn start --build
-> ```
-
----
-
 ## Capabilities
 
 ### 1. Recon Suite (Zero API Keys Required)
@@ -149,10 +160,6 @@ Open `http://127.0.0.1:8080`. On first database initialization, the backend cont
 - Switch between **Tree: Left → Right**, **Tree: Top → Down**, **Concentric**, **Grid**, and **Force** layouts with orthogonal tree connectors and curved cross-links.
 - Renders crisp inline SVG brand icons for **25+ platforms** (GitHub, GitLab, Reddit, X, LinkedIn, Medium, StackOverflow, HackerOne, Keybase, Telegram, etc.) plus distinct typed icons for emails, domains, IPs, ports, CVEs, and threat intelligence artifacts.
 - Automatic collapsible category sub-trees (`Accounts (N)`, `Subdomains (N)`, `CVEs (N)`) with **smart pagination** (`+N more`, sorted highest-signal first), **zoom-adaptive label LOD**, **1-hop / 2-hop Neighborhood Focus**, live risk/search filtering, custom analyst nodes, and persistent node positions.
-
-<div align="center">
-  <img src="src/assets/README_imgs/node-visualization.png" alt="ShadowHorn Interactive Entity Graph correlating accounts, email, domains, IPs, open ports, CVEs, and AI-inferred links" width="94%" />
-</div>
 
 ### 4. Multi-Provider AI Analyst & Correlation
 
