@@ -38,6 +38,7 @@ from pdf_theme import (
     generate_report_id,
     get_palette,
     safe_para,
+    sanitize_tlp,
     section_block,
     severity_color,
 )
@@ -76,7 +77,7 @@ def build_pdf_bytes(report: dict, theme: str = "dark", tlp: str = "TLP:CLEAR") -
     name = meta.get("name") or identifier
     exec_summary = report.get("executive_summary", {}) or {}
     risk_level = exec_summary.get("risk_level") or "Low"
-    tlp_label = (tlp or meta.get("tlp") or "TLP:CLEAR").upper()
+    tlp_label = sanitize_tlp(tlp or meta.get("tlp"), default="TLP:CLEAR")
 
     palette = get_palette(theme=theme, accent="#00B4C8" if theme != "light" else "#0F4C81")
     S = build_styles(palette)
@@ -408,20 +409,23 @@ def build_pdf_bytes(report: dict, theme: str = "dark", tlp: str = "TLP:CLEAR") -
         "threat assessment", "ai analysis", "prioritized recommendations",
         "investigation",
     }
-    for sec in report.get("sections", []) or []:
-        title_lower = (sec.get("title") or "").lower()
+    for sec in (report.get("sections", []) or [])[:40]:
+        if not isinstance(sec, dict):
+            continue
+        title_text = str(sec.get("title") or "Additional Intelligence")
+        title_lower = title_text.lower()
         if any(rt in title_lower for rt in rendered_titles):
             continue
-        items = sec.get("items", [])
+        items = (sec.get("items") or [])[:100]
         if not items:
             continue
         s_els = [
             Paragraph(f"<b>{esc_xml(item.get('label', ''))}:</b>  {esc_xml(item.get('value', ''))}", S["BodySmall"])
             for item in items
-            if item.get("label") and item.get("value")
+            if isinstance(item, dict) and item.get("label") and item.get("value")
         ]
         if s_els:
-            els.append(section_block(sec["title"], palette, S, s_els[:4]))
+            els.append(section_block(title_text, palette, S, s_els[:4]))
             els.extend(s_els[4:])
             els.append(Spacer(1, 0.1 * inch))
 
@@ -433,7 +437,7 @@ def build_pdf_bytes(report: dict, theme: str = "dark", tlp: str = "TLP:CLEAR") -
             Spacer(1, 8),
             Paragraph("END OF INTELLIGENCE REPORT", S["CoverCenterSub"]),
             Paragraph(
-                f"ShadowHorn Intelligence Platform  •  {report_id}  •  {tlp_label}  •  {now.strftime('%Y-%m-%d %H:%M UTC')}",
+                f"ShadowHorn Intelligence Platform  •  {esc_xml(report_id)}  •  {esc_xml(tlp_label)}  •  {now.strftime('%Y-%m-%d %H:%M UTC')}",
                 S["MetricLbl"],
             ),
         ])
@@ -483,7 +487,7 @@ def _render_section_items(els, S, palette, report, keyword, number):
         if lbl and val:
             items.append(Paragraph(f"<b>{esc_xml(lbl)}:</b>  {esc_xml(val)}", S["BodySmall"]))
     if items:
-        title = f"{number}. {sec.get('title', keyword).upper()}"
+        title = f"{number}. {(sec.get('title') or keyword).upper()}"
         els.append(section_block(title, palette, S, items[:4]))
         els.extend(items[4:])
         els.append(Spacer(1, 0.12 * inch))

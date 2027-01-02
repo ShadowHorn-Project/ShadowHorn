@@ -1115,9 +1115,10 @@ async def enrich_existing_profile_async(
 
 def render_profile_html(profile: dict[str, Any], theme: str = "light", tlp: str = "TLP:CLEAR") -> str:
     """Render an XSS-safe standalone HTML (print-to-PDF) executive dossier for a Unified Profile."""
+    from pdf_theme import sanitize_tlp
     esc = lambda v: html.escape(str(v or ""), quote=True)
     initial_dark = str(theme or "light").strip().lower() == "dark"
-    tlp_label = esc((tlp or "TLP:CLEAR").upper())
+    tlp_label = esc(sanitize_tlp(tlp))
     corr = profile.get("correlation") or {}
     ent = corr.get("entities") or {}
     target = esc(profile.get("target"))
@@ -1189,6 +1190,7 @@ def render_profile_html(profile: dict[str, Any], theme: str = "light", tlp: str 
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src https: data:;" />
 <title>ShadowHorn Target Dossier — {target}</title>
 <style>
   :root {{ --bg: #ffffff; --border: #e4e4e7; --text: #18181b; --prose: #27272a; --muted: #71717a; --bg-subtle: #fafafa; --accent: #0f4c81; }}

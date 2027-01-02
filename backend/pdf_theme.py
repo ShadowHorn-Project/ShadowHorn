@@ -31,6 +31,21 @@ PAGE_W, PAGE_H = letter
 MARGIN = 0.6 * inch
 CONTENT_W = PAGE_W - 2 * MARGIN
 
+_ALLOWED_TLP = {
+    "TLP:CLEAR",
+    "TLP:WHITE",
+    "TLP:GREEN",
+    "TLP:AMBER",
+    "TLP:AMBER+STRICT",
+    "TLP:RED",
+}
+
+
+def sanitize_tlp(tlp: Any, default: str = "TLP:AMBER") -> str:
+    """Validate TLP classification against the FIRST TLP 2.0 allowlist."""
+    val = str(tlp or "").strip().upper()
+    return val if val in _ALLOWED_TLP else default
+
 
 def get_palette(theme: str = "dark", accent: str | None = None) -> dict[str, Any]:
     """Return a theme color palette ('dark' or 'light')."""

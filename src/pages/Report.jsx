@@ -4,6 +4,7 @@ import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
+import { safeHttpUrl, triggerBlobDownload } from "../utils/safeUrl";
 
 import virusTotalIcon from "../assets/icons/virustotal.png";
 import shodanIcon from "../assets/icons/shodan.png";
@@ -143,35 +144,43 @@ const Report = () => {
 
   const openSavedCaseReport = async (caseId, format = "html") => {
     try {
-      const res = await authFetch(`/api/cases/${encodeURIComponent(caseId)}/report?format=${format}`);
-      if (!res.ok) return;
+      const res = await authFetch(
+        `/api/cases/${encodeURIComponent(caseId)}/report?format=${encodeURIComponent(format)}&theme=${encodeURIComponent(pdfTheme)}&tlp=${encodeURIComponent(pdfTlp)}`
+      );
+      if (!res.ok) {
+        setError(`Failed to load case report (HTTP ${res.status})`);
+        return;
+      }
       const text = await res.text();
       const blob = new Blob([text], { type: format === "html" ? "text/html;charset=utf-8" : "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      if (format === "html") window.open(url, "_blank", "noopener,noreferrer");
-      else {
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `shadowhorn_${caseId}.md`;
-        a.click();
+      if (format === "html") {
+        const url = URL.createObjectURL(blob);
+        window.open(url, "_blank", "noopener,noreferrer");
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } else {
+        triggerBlobDownload(blob, `shadowhorn_${caseId}.md`);
       }
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch {
-      // ignore
+      setError("Failed to open saved case report.");
     }
   };
 
   const openSavedProfileReport = async (profileId) => {
     try {
-      const res = await authFetch(`/api/profiler/profiles/${encodeURIComponent(profileId)}/report`);
-      if (!res.ok) return;
+      const res = await authFetch(
+        `/api/profiler/profiles/${encodeURIComponent(profileId)}/report?theme=${encodeURIComponent(pdfTheme)}&tlp=${encodeURIComponent(pdfTlp)}`
+      );
+      if (!res.ok) {
+        setError(`Failed to load profile dossier (HTTP ${res.status})`);
+        return;
+      }
       const htmlText = await res.text();
       const blob = new Blob([htmlText], { type: "text/html;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank", "noopener,noreferrer");
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch {
-      // ignore
+      setError("Failed to open saved profile dossier.");
     }
   };
 
@@ -246,12 +255,7 @@ const Report = () => {
       });
       if (!res.ok) throw new Error("PDF generation failed");
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `CTI_Report_${Date.now()}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, `CTI_Report_${Date.now()}.pdf`);
     } catch {
       setCtiError("PDF generation failed");
     } finally {
@@ -262,12 +266,7 @@ const Report = () => {
   const downloadCtiJSON = () => {
     if (!ctiReport) return;
     const blob = new Blob([JSON.stringify(ctiReport, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `CTI_Report_${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `CTI_Report_${Date.now()}.json`);
   };
 
   const generateReport = async () => {
@@ -275,6 +274,8 @@ const Report = () => {
       setError("Select a profile first");
       return;
     }
+    setReport(null);
+    setTiFindings(null);
     setLoading(true);
     setError("");
     try {
@@ -1051,8 +1052,8 @@ const Report = () => {
                           <div key={i} className={`rounded-md p-3.5 border ${subtleBoxCls}`}>
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <span className="text-[12.5px] font-semibold capitalize">{p.platform}</span>
-                              {p.url && (
-                                <a href={p.url} target="_blank" rel="noopener noreferrer" className="text-[11px] font-mono text-blue-400 hover:underline truncate max-w-[160px]">
+                              {safeHttpUrl(p.url) && (
+                                <a href={safeHttpUrl(p.url)} target="_blank" rel="noopener noreferrer" className="text-[11px] font-mono text-blue-400 hover:underline truncate max-w-[160px]">
                                   {p.url.replace(/https?:\/\/(www\.)?/, "")}
                                 </a>
                               )}
@@ -1092,8 +1093,8 @@ const Report = () => {
                               <tr key={i}>
                                 <td className="py-2 pr-4">
                                   <div className="font-medium">
-                                    {repo.url ? (
-                                      <a href={repo.url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline">
+                                    {safeHttpUrl(repo.url) ? (
+                                      <a href={safeHttpUrl(repo.url)} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline">
                                         {repo.name}
                                       </a>
                                     ) : (

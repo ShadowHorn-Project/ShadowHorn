@@ -194,6 +194,41 @@ class TestAbuseCHOTXAndVTHardening(unittest.TestCase):
         self.assertIn("::1", vals)
         self.assertIn("2001:4860:4860::", vals)
 
+    def test_csv_formula_bypasses_and_stix_spec_hardening(self):
+        # Leading whitespace, LF, pipe, and numeric columns must all be neutralized
+        csv_text = export_csv([
+            {
+                "ioc": "  =HYPERLINK(\"http://evil\")",
+                "ioc_type": "domain",
+                "threat_score": {"score": "+1+1", "severity": "|cmd"},
+                "sources": {},
+            },
+            {
+                "ioc": "\n=CMD",
+                "ioc_type": "domain",
+                "threat_score": {"score": 10, "severity": "low"},
+                "sources": {},
+            },
+        ])
+        self.assertIn("'  =HYPERLINK", csv_text)
+        self.assertIn("'+1+1", csv_text)
+        self.assertIn("'|cmd", csv_text)
+        self.assertIn("' =CMD", csv_text)
+
+        # STIX 2.1: omit empty labels on report, deduplicate Evil.com/evil.com, reject non-hex hash
+        bundle = export_stix_bundle(
+            [
+                {"ioc": "Evil.com", "ioc_type": "domain", "threat_score": {"score": 80, "severity": "critical"}, "sources": {}},
+                {"ioc": "evil.com", "ioc_type": "domain", "threat_score": {"score": 80, "severity": "critical"}, "sources": {}},
+                {"ioc": "not-a-valid-hex-hash-32-chars-!!", "ioc_type": "hash", "threat_score": {"score": 50, "severity": "medium"}, "sources": {}},
+            ],
+            investigation={"id": "inv-empty-tags", "name": "No Tags Case", "tags": []},
+        )
+        indicators = [o for o in bundle["objects"] if o["type"] == "indicator"]
+        self.assertEqual(len(indicators), 1)
+        report_obj = next(o for o in bundle["objects"] if o["type"] == "report")
+        self.assertNotIn("labels", report_obj)
+
 
 if __name__ == "__main__":
     unittest.main()

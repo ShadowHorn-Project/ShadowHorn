@@ -89,7 +89,17 @@ def sanitize_case_payload(payload: dict[str, Any], partial: bool = False) -> dic
             trail = []
         if not isinstance(trail, list):
             raise ValueError("trail must be a list")
-        out["trail"] = trail[:200]
+        clean_trail = []
+        for step in trail[:200]:
+            if not isinstance(step, dict):
+                continue
+            clean_trail.append({
+                "time": str(step.get("time") or "")[:64],
+                "action": str(step.get("action") or "")[:80],
+                "target": str(step.get("target") or "")[:200],
+                "summary": str(step.get("summary") or "")[:400],
+            })
+        out["trail"] = clean_trail
 
     if "source_profile_id" in payload:
         spid = str(payload.get("source_profile_id") or "").strip()[:64]
@@ -217,8 +227,11 @@ def sync_graph_into_case(
             added_edges += 1
 
     if new_trail:
+        cur_trail = [t for t in cur_trail if isinstance(t, dict)]
         seen_trail = {(t.get("action"), t.get("target"), t.get("summary")) for t in cur_trail}
         for step in new_trail:
+            if not isinstance(step, dict):
+                continue
             sig = (step.get("action"), step.get("target"), step.get("summary"))
             if sig not in seen_trail:
                 seen_trail.add(sig)
@@ -266,36 +279,41 @@ def _group_entities(nodes: list[dict[str, Any]]) -> dict[str, list[dict[str, Any
     return grouped
 
 
+def _md_cell(val: Any, max_len: int = 200) -> str:
+    s = str(val or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "'")
+    return s.strip()[:max_len]
+
+
 def render_case_markdown(case_doc: dict[str, Any]) -> str:
     """Render a clean, shareable Markdown intelligence case report."""
-    title = case_doc.get("title") or "Untitled Investigation"
+    title = _md_cell(case_doc.get("title") or "Untitled Investigation", 160)
     lines = [
         f"# ShadowHorn Case Report: {title}",
         "",
-        f"- **Case ID:** `{case_doc.get('id', '')}`",
-        f"- **Status:** `{case_doc.get('status', 'open')}`",
-        f"- **Severity:** `{case_doc.get('severity', 'medium')}`",
+        f"- **Case ID:** `{_md_cell(case_doc.get('id', ''), 64)}`",
+        f"- **Status:** `{_md_cell(case_doc.get('status', 'open'), 32)}`",
+        f"- **Severity:** `{_md_cell(case_doc.get('severity', 'medium'), 32)}`",
         f"- **Entities:** {case_doc.get('node_count', len(case_doc.get('nodes') or []))} nodes, {case_doc.get('edge_count', len(case_doc.get('edges') or []))} relationships",
-        f"- **Created:** {case_doc.get('created_at', '')}",
-        f"- **Last Updated:** {case_doc.get('updated_at', '')}",
+        f"- **Created:** {_md_cell(case_doc.get('created_at', ''), 40)}",
+        f"- **Last Updated:** {_md_cell(case_doc.get('updated_at', ''), 40)}",
     ]
     tags = case_doc.get("tags") or []
     if tags:
-        lines.append(f"- **Tags:** {', '.join(f'`{t}`' for t in tags)}")
+        lines.append(f"- **Tags:** {', '.join(f'`{_md_cell(t, 40)}`' for t in tags)}")
     lines.append("")
 
     if case_doc.get("description"):
-        lines.extend(["## Executive Summary", "", case_doc["description"], ""])
+        lines.extend(["## Executive Summary", "", str(case_doc["description"]), ""])
 
     if case_doc.get("notes"):
-        lines.extend(["## Analyst Notes", "", case_doc["notes"], ""])
+        lines.extend(["## Analyst Notes", "", str(case_doc["notes"]), ""])
 
-    trail = case_doc.get("trail") or []
+    trail = [s for s in (case_doc.get("trail") or []) if isinstance(s, dict)]
     if trail:
         lines.extend(["## Investigation Pivot Trail", ""])
         for step in reversed(trail):
             lines.append(
-                f"- `{step.get('time', '')}` — **{step.get('action', '')}** on `{step.get('target', '')}`: {step.get('summary', '')}"
+                f"- `{_md_cell(step.get('time', ''), 40)}` — **{_md_cell(step.get('action', ''), 80)}** on `{_md_cell(step.get('target', ''), 120)}`: {_md_cell(step.get('summary', ''), 240)}"
             )
         lines.append("")
 
@@ -308,7 +326,7 @@ def render_case_markdown(case_doc: dict[str, Any]) -> str:
             lines.append("| Entity | Details | URL |")
             lines.append("| :--- | :--- | :--- |")
             for n in items:
-                val = str(n.get("fullIoc") or n.get("label") or "").replace("|", "\\|")
+                val = _md_cell(n.get("fullIoc") or n.get("label") or "", 160)
                 det_parts = [
                     n.get("platform"),
                     n.get("severity") and f"severity: {n.get('severity')}",
@@ -316,8 +334,9 @@ def render_case_markdown(case_doc: dict[str, Any]) -> str:
                     n.get("bio"),
                     n.get("location"),
                 ]
-                det = " · ".join(str(p) for p in det_parts if p).replace("\n", " ").replace("|", "\\|")[:180]
-                url = str(n.get("url") or "").replace("|", "\\|")
+                det = _md_cell(" · ".join(str(p) for p in det_parts if p), 180)
+                raw_url = str(n.get("url") or "").strip()
+                url = _md_cell(raw_url, 240) if raw_url.lower().startswith(("http://", "https://")) else ""
                 lines.append(f"| `{val}` | {det or '—'} | {url or '—'} |")
             lines.append("")
 
@@ -326,9 +345,10 @@ def render_case_markdown(case_doc: dict[str, Any]) -> str:
 
 def render_case_html(case_doc: dict[str, Any], theme: str = "light", tlp: str = "TLP:AMBER") -> str:
     """Render an XSS-safe, print-to-PDF-ready standalone HTML intelligence report."""
+    from pdf_theme import sanitize_tlp
     esc = lambda v: html.escape(str(v or ""), quote=True)
     initial_dark = str(theme or "light").strip().lower() == "dark"
-    tlp_label = esc((tlp or case_doc.get("tlp") or "TLP:AMBER").upper())
+    tlp_label = esc(sanitize_tlp(tlp or case_doc.get("tlp"), default="TLP:AMBER"))
 
     title = esc(case_doc.get("title") or "Untitled Investigation")
     case_id = esc(case_doc.get("id") or "")
@@ -359,7 +379,7 @@ def render_case_html(case_doc: dict[str, Any], theme: str = "light", tlp: str = 
     if case_doc.get("notes"):
         notes_html = f'<section><h2>Analyst Notes</h2><pre class="notes">{esc(case_doc["notes"])}</pre></section>'
 
-    trail = case_doc.get("trail") or []
+    trail = [s for s in (case_doc.get("trail") or []) if isinstance(s, dict)]
     trail_html = ""
     if trail:
         rows = "".join(
@@ -412,6 +432,7 @@ def render_case_html(case_doc: dict[str, Any], theme: str = "light", tlp: str = 
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src https: data:;" />
 <title>ShadowHorn Case Report — {title}</title>
 <style>
   :root {{ --bg: #ffffff; --border: #e4e4e7; --text: #18181b; --prose: #27272a; --muted: #71717a; --bg-subtle: #fafafa; --accent: #0f4c81; }}
@@ -481,7 +502,7 @@ def render_case_html(case_doc: dict[str, Any], theme: str = "light", tlp: str = 
       <div class="stat"><div class="stat-label">Entities</div><div class="stat-val">{node_count}</div></div>
       <div class="stat"><div class="stat-label">Relationships</div><div class="stat-val">{edge_count}</div></div>
       <div class="stat"><div class="stat-label">Pivot Steps</div><div class="stat-val">{len(trail)}</div></div>
-      <div class="stat"><div class="stat-label">Created</div><div class="stat-val" style="font-size:13px;font-family:ui-monospace,monospace;padding-top:4px">{created[:10]}</div></div>
+      <div class="stat"><div class="stat-label">Created</div><div class="stat-val" style="font-size:13px;font-family:ui-monospace,monospace;padding-top:4px">{esc(str(case_doc.get("created_at") or "")[:10])}</div></div>
     </div>
     {desc_html}
     {notes_html}

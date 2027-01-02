@@ -41,6 +41,7 @@ from pdf_theme import (
     generate_report_id,
     get_palette,
     safe_para,
+    sanitize_tlp,
     section_block,
     severity_color,
 )
@@ -66,7 +67,7 @@ def build_investigation_report_pdf(
     meta = report.get("meta", {}) or {}
     stats = report.get("stats", {}) or {}
     inv_name = meta.get("investigation_name") or "Investigation Report"
-    tlp_label = (tlp or meta.get("tlp") or "TLP:AMBER").upper()
+    tlp_label = sanitize_tlp(tlp or meta.get("tlp"), default="TLP:AMBER")
     max_score = stats.get("max_score", 0) or 0
     avg_score = stats.get("avg_score", 0) or 0
     overall_sev = _overall_severity_from_score(max_score)
@@ -218,10 +219,14 @@ def build_investigation_report_pdf(
             sc_hex = color_hex(severity_color(sev, palette))
             ioc_str = str(finding.get("ioc", "?"))
             ioc_t = str(finding.get("ioc_type", "?")).upper()
+            try:
+                safe_score = max(0, min(100, int(float(finding.get("score") or 0))))
+            except (ValueError, TypeError):
+                safe_score = 0
             block = [
                 Paragraph(
                     f'{idx}. <font name="Courier">{esc_xml(ioc_str)}</font> '
-                    f'({esc_xml(ioc_t)}) — Score: <b>{finding.get("score", 0)}/100</b> '
+                    f'({esc_xml(ioc_t)}) — Score: <b>{esc_xml(safe_score)}/100</b> '
                     f'<font color="{sc_hex}"><b>[{esc_xml(sev.upper())}]</b></font>',
                     S["SubSection"],
                 )
@@ -264,7 +269,7 @@ def build_investigation_report_pdf(
             AccentBar(CONTENT_W, 1.5, palette["accent"]),
             Spacer(1, 6),
             Paragraph(
-                f"End of CTI Investigation Report  •  {report_id}  •  {tlp_label}",
+                f"End of CTI Investigation Report  •  {esc_xml(report_id)}  •  {esc_xml(tlp_label)}",
                 S["MetricLbl"],
             ),
         ])
@@ -283,7 +288,7 @@ def build_ioc_report_pdf(
     ioc_type = str(meta.get("ioc_type") or "unknown")
     score = report.get("threat_score", 0) or 0
     severity = str(report.get("severity") or _overall_severity_from_score(score))
-    tlp_label = (tlp or meta.get("tlp") or "TLP:AMBER").upper()
+    tlp_label = sanitize_tlp(tlp or meta.get("tlp"), default="TLP:AMBER")
 
     accent_hex = "#00B4C8" if theme != "light" else "#0F4C81"
     palette = get_palette(theme=theme, accent=accent_hex)
@@ -416,7 +421,16 @@ def build_ioc_report_pdf(
             ]
             if pairs:
                 tbl = build_kv_table(pairs, S, palette)
-                story.append(KeepTogether([Paragraph(esc_xml(src), S["SubSection"]), tbl, Spacer(1, 8)]))
+                if tbl is not None:
+                    story.append(KeepTogether([Paragraph(esc_xml(src), S["SubSection"]), tbl, Spacer(1, 8)]))
+                else:
+                    story.append(
+                        KeepTogether([
+                            Paragraph(esc_xml(src), S["SubSection"]),
+                            safe_para("No significant findings reported by this source.", S["Muted"]),
+                            Spacer(1, 6),
+                        ])
+                    )
             else:
                 story.append(
                     KeepTogether([
@@ -447,7 +461,7 @@ def build_ioc_report_pdf(
             AccentBar(CONTENT_W, 1.5, palette["accent"]),
             Spacer(1, 6),
             Paragraph(
-                f"End of IOC Deep-Dive Report  •  {report_id}  •  {tlp_label}",
+                f"End of IOC Deep-Dive Report  •  {esc_xml(report_id)}  •  {esc_xml(tlp_label)}",
                 S["MetricLbl"],
             ),
         ])

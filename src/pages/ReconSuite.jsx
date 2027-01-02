@@ -348,8 +348,9 @@ const ReconSuite = () => {
   const exportProfilesCSV = () => {
     if (!filteredProfiles.length) return;
     const esc = (v) => {
-      let s = String(v ?? "");
-      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      let s = String(v ?? "").replace(/[\r\n]+/g, " ");
+      const trimmed = s.replace(/^[ \t]+/, "");
+      if (/^[=+\-@|\t\r\n]/.test(s) || /^[=+\-@|]/.test(trimmed)) s = `'${s}`;
       return `"${s.replace(/"/g, '""')}"`;
     };
     const rows = [

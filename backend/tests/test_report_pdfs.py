@@ -126,6 +126,57 @@ class TestExecutiveReportExports(unittest.TestCase):
         prof_html = render_profile_html({"id": "prof_1", "target": "example.com", "target_type": "domain"}, theme="light", tlp="TLP:GREEN")
         self.assertIn("TLP:GREEN", prof_html)
         self.assertIn("Toggle Dark / Light", prof_html)
+        self.assertIn("Content-Security-Policy", case_html)
+        self.assertIn("Content-Security-Policy", prof_html)
+
+    def test_pdf_escapes_xml_injection_and_handles_empty_kv_tables(self):
+        # Malicious XML-like TLP and non-numeric threat_score must not crash ReportLab Paragraph
+        evil_tlp = "TLP:<font color=red>RED</font><script>alert(1)</script>"
+        ioc_report = {
+            "meta": {"ioc": "1.2.3.4", "ioc_type": "ip", "generated_at": "2027-01-01T10:00:00Z"},
+            "executive_summary": "Summary with <b>tags</b> & symbols",
+            "threat_score": "not-a-number",
+            "severity": "unknown",
+            "source_findings": [{"source": "EmptySource"}],
+            "recommendations": ["Monitor <host> & rotate keys"],
+        }
+        pdf = build_ioc_report_pdf(ioc_report, theme="dark", tlp=evil_tlp)
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+
+        inv_pdf = build_investigation_report_pdf(
+            {"meta": {"title": "Inv <1> & 2"}, "kpis": {}, "findings": [], "recommendations": []},
+            theme="light",
+            tlp=evil_tlp,
+        )
+        self.assertTrue(inv_pdf.startswith(b"%PDF-"))
+
+        osint_pdf = build_pdf_bytes(
+            {
+                "metadata": {"title": "OSINT <X>"},
+                "executive_summary": {"overview": "A & B < C"},
+                "sections": [{"title": None, "summary": "ok", "items": []}],
+            },
+            theme="dark",
+            tlp=evil_tlp,
+        )
+        self.assertTrue(osint_pdf.startswith(b"%PDF-"))
+
+    def test_case_html_and_markdown_escape_adversarial_inputs(self):
+        from cases import render_case_markdown
+        doc = {
+            "id": "case_xss",
+            "title": "Case <script>alert(1)</script>",
+            "created_at": "2027-01-01<img src=x>",
+            "trail": ["bad_entry", {"time": "10:00", "action": "scan", "target": "a|b\nc", "summary": "<b>ok</b>"}],
+            "nodes": [{"label": "a|b\nc", "type": "url", "url": "javascript:alert(1)"}],
+        }
+        md = render_case_markdown(doc)
+        self.assertNotIn("javascript:alert", md)
+        html_out = render_case_html(doc, tlp="TLP:<bad>")
+        self.assertNotIn("<script>alert(1)</script>", html_out)
+        self.assertNotIn("javascript:alert", html_out)
+        self.assertIn("TLP:AMBER", html_out)
+        self.assertNotIn("TLP:<bad>", html_out)
 
 
 if __name__ == "__main__":

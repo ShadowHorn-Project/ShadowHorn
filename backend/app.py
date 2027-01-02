@@ -70,6 +70,7 @@ from openai_correlation import run_correlation, detect_backends, choose_backend,
 from intel_report import generate_intel_report
 from comprehensive_report import generate_comprehensive_report
 from report_pdf import build_pdf_bytes
+from pdf_theme import sanitize_tlp
 
 # -----------------------------
 # Authentication Module
@@ -1286,18 +1287,19 @@ def api_report_pdf():
     Expected body: { "report": {..}, "filename": "optional" }
     """
     try:
-        payload = request.get_json() or {}
+        payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid JSON request body"}), 400
         report = payload.get("report")
-        if not report:
+        if not isinstance(report, dict) or not report:
             return jsonify({"error": "Missing 'report' payload"}), 400
 
         pdf_theme = (payload.get("theme") or "dark").strip().lower()
         tlp = (payload.get("tlp") or "TLP:CLEAR").strip().upper()
         pdf_bytes = build_pdf_bytes(report, theme=pdf_theme, tlp=tlp)
-        # Build filename: username_dept_random.pdf
-        meta = report.get("meta", {})
-        ident = (meta.get("identifier") or meta.get("name") or "report").replace(" ", "_")
-        dept = (meta.get("department") or "report").replace(" ", "_").lower()
+        meta = report.get("meta") if isinstance(report.get("meta"), dict) else {}
+        ident = sanitize_filename_part(meta.get("identifier") or meta.get("name") or "report", fallback="report", max_len=40)
+        dept = sanitize_filename_part(meta.get("department") or "report", fallback="report", max_len=30).lower()
         import random
         rand = random.randint(100000, 999999)
         filename = f"{ident}_{dept}_{rand}.pdf"
@@ -1306,8 +1308,9 @@ def api_report_pdf():
         resp.headers.set('Content-Type', 'application/pdf')
         resp.headers.set('Content-Disposition', 'attachment', filename=filename)
         return resp
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        logging.exception("OSINT PDF export failed")
+        return jsonify({"error": "PDF generation failed"}), 500
 
 
 @app.route("/api/report/intel", methods=["POST"])
@@ -1698,6 +1701,8 @@ def ti_export_stix():
     """Export stored IOCs (optionally scoped to an investigation) as a STIX 2.1 bundle."""
     try:
         investigation_id = request.args.get("investigation_id", "").strip()
+        if investigation_id and not ObjectId.is_valid(investigation_id):
+            return jsonify({"error": "Invalid investigation_id"}), 400
         query = {"investigation_id": investigation_id} if investigation_id else {}
         inv_doc = None
         if investigation_id:
@@ -2575,14 +2580,26 @@ def api_case_report(case_id):
     fmt = (request.args.get("format") or "html").strip().lower()
     if fmt in ("md", "markdown"):
         md_text = render_case_markdown(doc)
+        safe_cid = sanitize_filename_part(case_id) or "case"
         return Response(
             md_text,
             mimetype="text/markdown; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="shadowhorn_{case_id}.md"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="shadowhorn_{safe_cid}.md"',
+                "X-Content-Type-Options": "nosniff",
+            },
         )
     html_theme = (request.args.get("theme") or "light").strip().lower()
-    html_text = render_case_html(doc, theme=html_theme)
-    return Response(html_text, mimetype="text/html; charset=utf-8")
+    tlp = sanitize_tlp(request.args.get("tlp"))
+    html_text = render_case_html(doc, theme=html_theme, tlp=tlp)
+    return Response(
+        html_text,
+        mimetype="text/html; charset=utf-8",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src https: data:;",
+        },
+    )
 
 
 @app.route("/api/profiler/run", methods=["POST"])
@@ -2782,7 +2799,15 @@ def api_profiler_report(profile_id):
     if not doc:
         return jsonify({"error": "Profile not found"}), 404
     html_theme = (request.args.get("theme") or "light").strip().lower()
-    return Response(render_profile_html(doc, theme=html_theme), mimetype="text/html; charset=utf-8")
+    tlp = sanitize_tlp(request.args.get("tlp"))
+    return Response(
+        render_profile_html(doc, theme=html_theme, tlp=tlp),
+        mimetype="text/html; charset=utf-8",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src https: data:;",
+        },
+    )
 
 
 @app.route("/api/profiler/profiles/<profile_id>/create-case", methods=["POST"])
