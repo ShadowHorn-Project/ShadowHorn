@@ -2,6 +2,12 @@
 # Usage: irm https://raw.githubusercontent.com/ShadowHorn-Project/ShadowHorn/main/scripts/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
+
 $Repo = "ShadowHorn-Project/ShadowHorn"
 $Version = $env:SHADOWHORN_VERSION
 
@@ -20,6 +26,10 @@ if (-not $Version) {
     throw "Could not determine latest ShadowHorn release version."
 }
 
+if ($Version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$') {
+    throw "Invalid ShadowHorn release version: '$Version' (expected vX.Y.Z)."
+}
+
 $Archive = "shadowhorn_${Version}_windows_${Arch}.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("shadowhorn-install-" + [System.Guid]::NewGuid().ToString("N"))
@@ -28,24 +38,35 @@ New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 try {
     $ZipPath = Join-Path $TmpDir $Archive
     $ChecksumsPath = Join-Path $TmpDir "checksums.txt"
+    $ExtractDir = Join-Path $TmpDir "extract"
 
     Write-Host "Downloading ShadowHorn CLI $Version (windows/$Arch)..."
     Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile $ZipPath -UseBasicParsing
     Invoke-WebRequest -Uri "$BaseUrl/checksums.txt" -OutFile $ChecksumsPath -UseBasicParsing
 
-    $ExpectedLine = Get-Content $ChecksumsPath | Where-Object { $_ -match "\s+$([regex]::Escape($Archive))$" } | Select-Object -First 1
-    if ($ExpectedLine) {
-        $ExpectedSha = ($ExpectedLine -split "\s+")[0].ToLowerInvariant()
-        $ActualSha = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($ActualSha -ne $ExpectedSha) {
-            throw "SHA-256 checksum mismatch for $Archive!"
-        }
+    $ExpectedLine = Get-Content $ChecksumsPath | Where-Object { $_ -match "^[0-9a-fA-F]{64}\s+$([regex]::Escape($Archive))$" } | Select-Object -First 1
+    if (-not $ExpectedLine) {
+        throw "Missing or invalid SHA-256 checksum entry for $Archive in checksums.txt; aborting installation."
+    }
+
+    $ExpectedSha = ($ExpectedLine -split "\s+")[0].ToLowerInvariant()
+    $ActualSha = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualSha -ne $ExpectedSha) {
+        throw "SHA-256 checksum mismatch for $Archive!"
+    }
+
+    New-Item -ItemType Directory -Path $ExtractDir -Force | Out-Null
+    Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force
+
+    $ExtractedBin = Join-Path $ExtractDir "shadowhorn.exe"
+    if (-not (Test-Path -Path $ExtractedBin -PathType Leaf)) {
+        throw "Expected shadowhorn.exe not found inside $Archive."
     }
 
     $InstallDir = if ($env:SHADOWHORN_INSTALL_DIR) { $env:SHADOWHORN_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "ShadowHorn\bin" }
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
-    Expand-Archive -Path $ZipPath -DestinationPath $InstallDir -Force
+    Copy-Item -Path $ExtractedBin -Destination (Join-Path $InstallDir "shadowhorn.exe") -Force
 
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not $UserPath) { $UserPath = "" }

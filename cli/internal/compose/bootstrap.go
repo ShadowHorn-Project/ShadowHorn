@@ -71,7 +71,10 @@ func (c *Client) InstallComposeV2Plugin(ctx context.Context) error {
 	shaURL := binURL + ".sha256"
 
 	fmt.Fprintf(c.Stdout, "  Downloading Docker Compose %s (%s)...\n", version, asset)
-	expectedSHA := fetchExpectedSHA256(ctx, shaURL)
+	expectedSHA, err := fetchExpectedSHA256(ctx, shaURL)
+	if err != nil {
+		return fmt.Errorf("refusing to install unverified Docker Compose binary: %w (install docker-compose-plugin via your OS package manager instead)", err)
+	}
 
 	tmp, err := os.CreateTemp(pluginDir, ".docker-compose-tmp-*")
 	if err != nil {
@@ -117,11 +120,9 @@ func (c *Client) InstallComposeV2Plugin(ctx context.Context) error {
 		return err
 	}
 
-	if expectedSHA != "" {
-		actualSHA := hex.EncodeToString(hasher.Sum(nil))
-		if !strings.EqualFold(actualSHA, expectedSHA) {
-			return fmt.Errorf("SHA-256 mismatch for %s (got %s, want %s)", asset, actualSHA, expectedSHA)
-		}
+	actualSHA := hex.EncodeToString(hasher.Sum(nil))
+	if !strings.EqualFold(actualSHA, expectedSHA) {
+		return fmt.Errorf("SHA-256 mismatch for %s (got %s, want %s)", asset, actualSHA, expectedSHA)
 	}
 
 	if err := os.Rename(tmpPath, target); err != nil {
@@ -282,29 +283,37 @@ func latestComposeVersion(ctx context.Context) string {
 	return fallbackComposeVersion
 }
 
-func fetchExpectedSHA256(ctx context.Context, url string) string {
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func fetchExpectedSHA256(ctx context.Context, url string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("build checksum request: %w", err)
 	}
 	req.Header.Set("User-Agent", "shadowhorn-cli")
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("download checksum %s: %w", url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return "", fmt.Errorf("download checksum %s: unexpected HTTP %d", url, resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read checksum response: %w", err)
 	}
 	fields := strings.Fields(string(raw))
-	if len(fields) > 0 && len(fields[0]) == 64 {
-		return fields[0]
+	if len(fields) > 0 && isValidSHA256Hex(fields[0]) {
+		return strings.ToLower(fields[0]), nil
 	}
-	return ""
+	return "", fmt.Errorf("invalid SHA-256 checksum format from %s", url)
 }
