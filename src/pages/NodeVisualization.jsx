@@ -77,13 +77,7 @@ function classifySeedInput(raw) {
 }
 
 function getEffectiveType(nodeData) {
-  if (!nodeData) return "activity";
-  if (nodeData.isRoot || nodeData.type === "entity") return "root";
-  if (nodeData.ioc_type === "cve") return "cve";
-  if (nodeData.ioc_type === "ip") return "ip";
-  if (nodeData.ioc_type === "domain") return "domain";
-  if (nodeData.severity === "critical" || nodeData.severity === "high") return "cve";
-  return TYPE_META[nodeData.type] ? nodeData.type : "activity";
+  return getEffectiveNodeType(nodeData);
 }
 
 function getNodePivotActions(node) {
@@ -849,7 +843,10 @@ const NodeVisualization = () => {
           return;
         }
         const g = transformCorrelationToGraph(data);
-        const nodes = (g.nodes || []).map((n) => ({ ...n, isRoot: n.type === "entity" }));
+        const nodes = (g.nodes || []).map((n) => ({
+          ...n,
+          isRoot: Boolean(n.isRoot || n.type === "entity" || n.type === "user"),
+        }));
         const edges = (g.links || []).map((l, idx) => ({
           id: `corr-${idx}-${l.source}-${l.target}`,
           source: l.source,

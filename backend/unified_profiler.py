@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import hashlib
 import html
 import ipaddress
 import logging
@@ -590,6 +591,12 @@ def _optional_ai_brief(target: str, target_type: str, correlation: dict[str, Any
     return None
 
 
+def _stable_id(prefix: str, key: str) -> str:
+    """Build a collision-free deterministic node ID (unlike lossy regex slugs)."""
+    digest = hashlib.sha1((key or "").strip().lower().encode("utf-8")).hexdigest()[:10]
+    return f"{prefix}-{digest}"
+
+
 def _build_unified_graph(
     target: str,
     target_type: str,
@@ -601,7 +608,7 @@ def _build_unified_graph(
     manual_artifacts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble all correlated stages & manual artifacts into one deduplicated Cytoscape graph."""
-    root_id = f"profile-root-{re.sub(r'[^a-z0-9]+', '-', target.lower()).strip('-')}"
+    root_id = _stable_id("profile-root", f"{target_type}:{target}")
     root_type = "username" if target_type == "username" else ("email" if target_type == "email" else "threat_intel")
     root_node: dict[str, Any] = {
         "id": root_id,
@@ -614,22 +621,63 @@ def _build_unified_graph(
         root_node["ioc_type"] = target_type
 
     nodes_by_id: dict[str, dict[str, Any]] = {root_id: root_node}
-    edges_by_id: dict[str, dict[str, Any]] = {}
+    edges_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _canonical_existing_id(nd: dict[str, Any]) -> str | None:
+        ntype = nd.get("type")
+        ioc_type = nd.get("ioc_type")
+        val = (nd.get("fullIoc") or nd.get("label") or "").strip()
+        if not val:
+            return None
+        if ntype == "username":
+            return find_node_by_handle(val)
+        if ntype == "email":
+            return find_node_by_email(val)
+        if ioc_type in ("domain", "ip"):
+            return find_node_by_host(val)
+        return None
+
+    def add_edge_dedup(source: str, target_id: str, relationship: str, edge_id: str | None = None) -> None:
+        if not source or not target_id or source == target_id:
+            return
+        pair = (source, target_id)
+        existing = edges_by_pair.get(pair)
+        if existing is not None:
+            cur_rel = str(existing.get("relationship") or "")
+            parts = [p.strip() for p in cur_rel.split(" · ") if p.strip()]
+            if relationship and relationship not in parts:
+                parts.append(relationship)
+                existing["relationship"] = " · ".join(parts[:3])
+            return
+        edges_by_pair[pair] = {
+            "id": edge_id or _stable_id("pedge", f"{source}->{target_id}"),
+            "source": source,
+            "target": target_id,
+            "relationship": relationship,
+        }
 
     def merge(g: dict[str, Any]) -> None:
+        id_remap: dict[str, str] = {}
         for n in g.get("nodes") or []:
-            nodes_by_id.setdefault(n["id"], n)
+            nid = n["id"]
+            if nid in nodes_by_id:
+                id_remap[nid] = nid
+                continue
+            existing = _canonical_existing_id(n)
+            if existing:
+                id_remap[nid] = existing
+                continue
+            nodes_by_id[nid] = n
+            id_remap[nid] = nid
         for e in g.get("edges") or []:
-            edges_by_id.setdefault(e["id"], e)
+            src = id_remap.get(e["source"], e["source"])
+            dst = id_remap.get(e["target"], e["target"])
+            add_edge_dedup(src, dst, e.get("relationship") or "linked", edge_id=e.get("id"))
 
     def ensure_linked_node(node_id: str, node_data: dict[str, Any], relationship: str) -> str:
         nodes_by_id.setdefault(node_id, node_data)
         if node_id != root_id:
-            eid = f"pedge-clue-{node_id}"
-            edges_by_id.setdefault(
-                eid,
-                {"id": eid, "source": root_id, "target": node_id, "relationship": relationship},
-            )
+            add_edge_dedup(root_id, node_id, relationship, edge_id=f"pedge-clue-{node_id}")
         return node_id
 
     def find_node_by_handle(handle: str) -> str | None:
@@ -684,7 +732,7 @@ def _build_unified_graph(
             uname = (urep.get("username") or "").strip()
             src_id = find_node_by_handle(uname)
             if not src_id and uname:
-                nid = f"clue-username-{re.sub(r'[^a-z0-9]+', '-', uname.lower()).strip('-')}"
+                nid = _stable_id("clue-username", uname)
                 src_id = ensure_linked_node(
                     nid,
                     {"id": nid, "label": f"@{uname}", "type": "username", "fullIoc": uname, "brandColor": "#3b82f6"},
@@ -697,7 +745,7 @@ def _build_unified_graph(
             em = (er.get("email") or "").strip()
             src_id = find_node_by_email(em)
             if not src_id and em:
-                nid = f"clue-email-{re.sub(r'[^a-z0-9]+', '-', em.lower()).strip('-')}"
+                nid = _stable_id("clue-email", em)
                 src_id = ensure_linked_node(
                     nid,
                     {"id": nid, "label": em, "type": "email", "fullIoc": em, "brandColor": "#ec4899"},
@@ -711,7 +759,7 @@ def _build_unified_graph(
             dtype = dr.get("target_type") or "domain"
             src_id = find_node_by_host(dom)
             if not src_id and dom:
-                nid = f"clue-{dtype}-{re.sub(r'[^a-z0-9]+', '-', dom.lower()).strip('-')}"
+                nid = _stable_id(f"clue-{dtype}", dom)
                 src_id = ensure_linked_node(
                     nid,
                     {
@@ -745,7 +793,7 @@ def _build_unified_graph(
         ioc_type = cr.get("ioc_type") or detect_ioc_type(ioc)
         src_id = find_node_by_host(ioc)
         if not src_id and ioc:
-            nid = f"clue-cti-{re.sub(r'[^a-z0-9]+', '-', ioc.lower()).strip('-')}"
+            nid = _stable_id("clue-cti", ioc)
             src_id = ensure_linked_node(
                 nid,
                 {
@@ -797,7 +845,7 @@ def _build_unified_graph(
 
     return {
         "nodes": list(nodes_by_id.values()),
-        "edges": list(edges_by_id.values()),
+        "edges": list(edges_by_pair.values()),
     }
 
 

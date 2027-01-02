@@ -23,8 +23,9 @@ def _node_id(prefix: str, key: str) -> str:
     return f"pivot-{prefix}-{digest}"
 
 
-def _edge_id(src: str, dst: str, rel: str) -> str:
-    digest = hashlib.sha1(f"{src}->{dst}:{rel}".encode("utf-8")).hexdigest()[:10]
+def _edge_id(src: str, dst: str, rel: str = "") -> str:
+    # Deduplicate parallel edges by (source, target) pair so sub-tree grouping stays intact.
+    digest = hashlib.sha1(f"{src}->{dst}".encode("utf-8")).hexdigest()[:10]
     return f"pedge-{digest}"
 
 
@@ -34,7 +35,7 @@ class _GraphBuilder:
         self.nodes: list[dict[str, Any]] = []
         self.edges: list[dict[str, Any]] = []
         self._node_ids: set[str] = {source_node_id}
-        self._edge_ids: set[str] = set()
+        self._edges_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
 
     def add_node(self, node_id: str, label: str, node_type: str, **extra: Any) -> str:
         if node_id not in self._node_ids:
@@ -49,17 +50,23 @@ class _GraphBuilder:
     def add_edge(self, source: str, target: str, relationship: str) -> None:
         if source == target:
             return
-        eid = _edge_id(source, target, relationship)
-        if eid not in self._edge_ids:
-            self._edge_ids.add(eid)
-            self.edges.append(
-                {
-                    "id": eid,
-                    "source": source,
-                    "target": target,
-                    "relationship": relationship,
-                }
-            )
+        pair = (source, target)
+        existing = self._edges_by_pair.get(pair)
+        if existing is not None:
+            cur_rel = str(existing.get("relationship") or "")
+            parts = [p.strip() for p in cur_rel.split(" · ") if p.strip()]
+            if relationship and relationship not in parts:
+                parts.append(relationship)
+                existing["relationship"] = " · ".join(parts[:3])
+            return
+        edge = {
+            "id": _edge_id(source, target),
+            "source": source,
+            "target": target,
+            "relationship": relationship,
+        }
+        self._edges_by_pair[pair] = edge
+        self.edges.append(edge)
 
 
 def _clean_domain_from_value(value: str) -> str:
@@ -213,20 +220,27 @@ def build_domain_pivot_graph(source_node_id: str, report: dict[str, Any]) -> dic
     """Convert a Domain Recon report into expandable infrastructure graph nodes and edges."""
     g = _GraphBuilder(source_node_id)
     summary = report.get("summary") or {}
+    target_norm = str(report.get("target") or "").strip().lower()
 
     for ip in (summary.get("resolved_ips") or [])[:8]:
-        iid = _node_id("ip", ip)
-        g.add_node(iid, ip, "threat_intel", ioc_type="ip", fullIoc=ip, brandColor="#3b82f6")
+        ip_clean = str(ip or "").strip()
+        if not ip_clean or ip_clean.lower() == target_norm:
+            continue
+        iid = _node_id("ip", ip_clean)
+        g.add_node(iid, ip_clean, "threat_intel", ioc_type="ip", fullIoc=ip_clean, brandColor="#3b82f6")
         g.add_edge(source_node_id, iid, "resolves to")
 
     for port in (summary.get("open_ports") or [])[:15]:
-        pid = _node_id("port", f"{report.get('target')}:{port}")
+        pid = _node_id("port", f"{target_norm}:{port}")
         g.add_node(pid, f"TCP/{port}", "activity", description=f"Open port {port} (Shodan InternetDB)", brandColor="#0ea5e9")
-        g.add_edge(source_node_id, pid, "exposes port")
+        g.add_edge(source_node_id, pid, "open port")
 
     for cve in (summary.get("cves") or [])[:15]:
-        cid = _node_id("cve", cve)
-        g.add_node(cid, cve, "threat_intel", ioc_type="cve", fullIoc=cve, severity="high", threat_score=75, brandColor="#ef4444")
+        cve_up = str(cve or "").strip().upper()
+        if not cve_up:
+            continue
+        cid = _node_id("cve", cve_up)
+        g.add_node(cid, cve_up, "threat_intel", ioc_type="cve", fullIoc=cve_up, severity="high", threat_score=75, brandColor="#ef4444")
         g.add_edge(source_node_id, cid, "vulnerable to")
 
     for sub in ((report.get("subdomains") or {}).get("subdomains") or [])[:15]:
@@ -301,14 +315,18 @@ def build_cti_pivot_graph(source_node_id: str, report: dict[str, Any]) -> dict[s
 
     idb = sources.get("internetdb") or {}
     if idb.get("found"):
+        ioc_norm = str(report.get("ioc") or "").strip().lower()
         for port in (idb.get("ports") or [])[:12]:
-            pid = _node_id("port", f"{report.get('ioc')}:{port}")
+            pid = _node_id("port", f"{ioc_norm}:{port}")
             g.add_node(pid, f"TCP/{port}", "activity", brandColor="#0ea5e9")
             g.add_edge(source_node_id, pid, "open port")
         for cve in (idb.get("vulns") or [])[:12]:
-            cid = _node_id("cve", cve)
-            g.add_node(cid, cve, "threat_intel", ioc_type="cve", fullIoc=cve, severity="high", threat_score=75, brandColor="#ef4444")
-            g.add_edge(source_node_id, cid, "exposes CVE")
+            cve_up = str(cve or "").strip().upper()
+            if not cve_up:
+                continue
+            cid = _node_id("cve", cve_up)
+            g.add_node(cid, cve_up, "threat_intel", ioc_type="cve", fullIoc=cve_up, severity="high", threat_score=75, brandColor="#ef4444")
+            g.add_edge(source_node_id, cid, "vulnerable to")
 
     tf = sources.get("threatfox") or {}
     if tf.get("found"):
@@ -359,11 +377,22 @@ def build_cti_pivot_graph(source_node_id: str, report: dict[str, Any]) -> dict[s
             g.add_edge(source_node_id, abid, "abuse telemetry")
         if abuse.get("isp"):
             isp_id = _node_id("org", abuse["isp"])
-            g.add_node(isp_id, abuse["isp"], "connection", description=f"ISP ({abuse.get('country_code') or ''})", brandColor="#14b8a6")
+            country = abuse.get("country") or abuse.get("country_code") or ""
+            desc = f"ISP ({country})" if country else "ISP"
+            g.add_node(isp_id, abuse["isp"], "connection", description=desc, brandColor="#14b8a6")
             g.add_edge(source_node_id, isp_id, "ISP / network")
 
     sh = sources.get("shodan") or {}
-    if sh and not sh.get("error") and sh.get("found"):
+    sh_has_data = bool(
+        sh.get("found")
+        or sh.get("org")
+        or sh.get("hostnames")
+        or sh.get("ports")
+        or sh.get("vulns")
+        or sh.get("subdomains")
+    )
+    if sh and not sh.get("error") and sh_has_data:
+        ioc_norm = str(report.get("ioc") or "").strip().lower()
         if sh.get("org"):
             org_id = _node_id("org", sh["org"])
             g.add_node(org_id, sh["org"], "connection", description=f"Shodan Org ({sh.get('asn') or 'ASN'})", brandColor="#14b8a6")
@@ -373,12 +402,15 @@ def build_cti_pivot_graph(source_node_id: str, report: dict[str, Any]) -> dict[s
             g.add_node(hid, host, "threat_intel", ioc_type="domain", fullIoc=host, description="Shodan reverse hostname", brandColor="#8b5cf6")
             g.add_edge(source_node_id, hid, "hostname (Shodan)")
         for port in (sh.get("ports") or [])[:12]:
-            pid = _node_id("port", f"{report.get('ioc')}:{port}")
+            pid = _node_id("port", f"{ioc_norm}:{port}")
             g.add_node(pid, f"TCP/{port}", "activity", description="Open port (Shodan API)", brandColor="#0ea5e9")
             g.add_edge(source_node_id, pid, "open port")
         for cve in (sh.get("vulns") or [])[:12]:
-            cid = _node_id("cve", cve)
-            g.add_node(cid, cve, "threat_intel", ioc_type="cve", fullIoc=cve, severity="high", threat_score=75, brandColor="#ef4444")
+            cve_up = str(cve or "").strip().upper()
+            if not cve_up:
+                continue
+            cid = _node_id("cve", cve_up)
+            g.add_node(cid, cve_up, "threat_intel", ioc_type="cve", fullIoc=cve_up, severity="high", threat_score=75, brandColor="#ef4444")
             g.add_edge(source_node_id, cid, "vulnerable to")
 
     otx = sources.get("alienvault_otx") or {}

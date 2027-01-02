@@ -112,6 +112,44 @@ class TestGraphPivotBuilders(unittest.TestCase):
         with self.assertRaises(ValueError):
             gp.run_pivot_transform("domain_recon", "127.0.0.1", "n1")
 
+    def test_parallel_edge_dedup_self_ip_skip_and_cti_schema_fixes(self):
+        # IP target must NOT create a self-IP child node; live subdomain overlapping crt.sh must merge into 1 edge
+        dom_out = gp.build_domain_pivot_graph(
+            "ip-root",
+            {
+                "target": "93.184.216.34",
+                "summary": {"resolved_ips": ["93.184.216.34"], "open_ports": [443], "cves": ["CVE-2024-0001"]},
+                "subdomains": {"subdomains": ["api.example.com"]},
+                "live_hosts": [{"host": "api.example.com", "status_code": 200, "url": "https://api.example.com"}],
+            },
+        )
+        self.assertFalse(any(n.get("fullIoc") == "93.184.216.34" for n in dom_out["nodes"]))
+        sub_edges = [e for e in dom_out["edges"] if any(n["id"] == e["target"] and n.get("fullIoc") == "api.example.com" for n in dom_out["nodes"])]
+        self.assertEqual(len(sub_edges), 1)
+        self.assertIn("subdomain", sub_edges[0]["relationship"])
+        self.assertIn("live web", sub_edges[0]["relationship"])
+
+        # AbuseIPDB country key + Shodan domain without 'found' flag + unified port/CVE edge dedup
+        cti_out = gp.build_cti_pivot_graph(
+            "cti-root",
+            {
+                "ioc": "example.com",
+                "ioc_type": "domain",
+                "threat_score": {"score": 50, "severity": "medium"},
+                "sources": {
+                    "abuseipdb": {"isp": "Cloudflare", "country": "US", "abuse_confidence_score": 0},
+                    "internetdb": {"found": True, "ports": [443], "vulns": ["CVE-2024-0001"]},
+                    "shodan": {"org": "Cloudflare Inc", "ports": [443], "vulns": ["CVE-2024-0001"]},
+                },
+            },
+        )
+        isp_node = next((n for n in cti_out["nodes"] if n.get("label") == "Cloudflare"), None)
+        self.assertIsNotNone(isp_node)
+        self.assertIn("US", isp_node.get("description", ""))
+        self.assertTrue(any(n.get("label") == "Cloudflare Inc" for n in cti_out["nodes"]))
+        port_edges = [e for e in cti_out["edges"] if any(n["id"] == e["target"] and n.get("label") == "TCP/443" for n in cti_out["nodes"])]
+        self.assertEqual(len(port_edges), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

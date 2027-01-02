@@ -268,16 +268,29 @@ export function detectBrandKey(nodeData) {
   return null;
 }
 
+const CORRELATION_TYPE_ALIASES = {
+  user: "username",
+  repository: "source",
+  post: "activity",
+  interest: "connection",
+  timeline: "activity",
+  threat_intel_hub: "threat_intel",
+};
+
 export function getEffectiveNodeType(nodeData) {
   if (!nodeData) return "activity";
   if (nodeData.isMoreNode || nodeData.type === "more") return "more";
   if (nodeData.isGroup || nodeData.type === "group") return "group";
   if (nodeData.isRoot || nodeData.type === "entity") return "root";
-  if (nodeData.ioc_type === "cve") return "cve";
+  const rawVal = String(nodeData.fullIoc || nodeData.label || "").trim();
+  if (nodeData.type === "cve" || nodeData.ioc_type === "cve" || /^CVE-\d{4}-\d{4,}$/i.test(rawVal)) {
+    return "cve";
+  }
   if (nodeData.ioc_type === "ip") return "ip";
   if (nodeData.ioc_type === "domain") return "domain";
-  if (nodeData.severity === "critical" || nodeData.severity === "high") return "cve";
-  return GRAPH_TYPE_META[nodeData.type] ? nodeData.type : "activity";
+  if (nodeData.ioc_type === "hash" || nodeData.ioc_type === "url") return "threat_intel";
+  const mapped = CORRELATION_TYPE_ALIASES[nodeData.type] || nodeData.type;
+  return GRAPH_TYPE_META[mapped] ? mapped : "activity";
 }
 
 export function getNodeIconUri(nodeData, isDark = true) {

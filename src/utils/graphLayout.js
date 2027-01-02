@@ -91,17 +91,32 @@ export function buildDisplayGraphElements(
   // Build adjacency for grouping & collapse calculations
   const outEdges = new Map();
   const inDegree = new Map();
+  const dedupedEdges = [];
+  const seenEdgePair = new Map();
   for (const e of rawEdges) {
     const s = e.data.source;
     const t = e.data.target;
-    if (!nodeMap.has(s) || !nodeMap.has(t)) continue;
+    if (!nodeMap.has(s) || !nodeMap.has(t) || s === t) continue;
+    const pairKey = `${s}=>${t}`;
+    if (seenEdgePair.has(pairKey)) {
+      const prev = seenEdgePair.get(pairKey);
+      const rel = e.data.relationship;
+      const curRel = prev.data.relationship || "";
+      if (rel && !curRel.includes(rel)) {
+        prev.data = { ...prev.data, relationship: curRel ? `${curRel} · ${rel}` : rel };
+      }
+      continue;
+    }
+    const edgeCopy = { ...e, data: { ...e.data } };
+    seenEdgePair.set(pairKey, edgeCopy);
+    dedupedEdges.push(edgeCopy);
     if (!outEdges.has(s)) outEdges.set(s, []);
-    outEdges.get(s).push(e);
+    outEdges.get(s).push(edgeCopy);
     inDegree.set(t, (inDegree.get(t) || 0) + 1);
   }
 
   let workingNodes = new Map(nodeMap);
-  let workingEdges = rawEdges.filter((e) => nodeMap.has(e.data.source) && nodeMap.has(e.data.target));
+  let workingEdges = dedupedEdges;
 
   // Category sub-tree grouping: group leaf fans (>= minGroupSize of same effType under one parent)
   if (groupedTree) {
