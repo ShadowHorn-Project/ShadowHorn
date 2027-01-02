@@ -20,7 +20,8 @@ COPY . .
 
 RUN useradd --create-home --shell /usr/sbin/nologin shadowhorn && \
     mkdir -p /app/osint_results && \
-    chown -R shadowhorn:shadowhorn /app
+    chown -R root:root /app && \
+    chown -R shadowhorn:shadowhorn /app/osint_results
 
 USER shadowhorn
 

@@ -75,7 +75,8 @@ from pdf_theme import sanitize_tlp
 # -----------------------------
 # Authentication Module
 # -----------------------------
-from auth import register_auth_routes, require_auth, ensure_default_user
+from auth import register_auth_routes, require_auth, ensure_default_user, get_jwt_secret
+from secret_store import encrypt_secret, decrypt_secret, mask_secret
 
 # -----------------------------
 # Threat Intelligence Module
@@ -104,7 +105,13 @@ nest_asyncio.apply()
 # -----------------------------
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB request body limit
-CORS(app, resources={r"/api/*": {"origins": os.environ.get("CORS_ORIGINS", "*").split(",")}})
+_default_cors_origins = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080"
+_cors_origins = [
+    o.strip()
+    for o in os.environ.get("CORS_ORIGINS", _default_cors_origins).split(",")
+    if o.strip()
+]
+CORS(app, resources={r"/api/*": {"origins": _cors_origins}})
 
 # -----------------------------
 # Register Auth Routes
@@ -267,41 +274,48 @@ def parse_username_query(username_input: str) -> dict:
 # -----------------------------
 # Load API Keys
 # -----------------------------
+SECRET_KEY_FIELDS = (
+    "twitter",
+    "github",
+    "breachDirectory",
+    "openRouter",
+    "gemini",
+    "anthropic",
+    "openai",
+    "virusTotal",
+    "shodan",
+    "abuseIPDB",
+    "alienVaultOTX",
+    "abuseCH",
+)
+PREF_KEY_FIELDS = ("aiModel", "correlationModel")
+
+
+def _get_key_encryption_secret() -> str:
+    try:
+        return get_jwt_secret()
+    except Exception:
+        return (os.environ.get("JWT_SECRET") or "").strip()
+
+
 def get_saved_keys():
-    doc = api_collection.find_one()
-    if not doc:
-        return {
-            "twitter": "",
-            "github": "",
-            "breachDirectory": "",
-            "openRouter": "",
-            "gemini": "",
-            "anthropic": "",
-            "openai": "",
-            "aiModel": "auto",
-            "correlationModel": "",
-            "virusTotal": "",
-            "shodan": "",
-            "abuseIPDB": "",
-            "alienVaultOTX": "",
-            "abuseCH": "",
-        }
-    return {
-        "twitter": doc.get("twitter", ""),
-        "github": doc.get("github", ""),
-        "breachDirectory": doc.get("breachDirectory", ""),
-        "openRouter": doc.get("openRouter", ""),
-        "gemini": doc.get("gemini", ""),
-        "anthropic": doc.get("anthropic", ""),
-        "openai": doc.get("openai", ""),
-        "aiModel": doc.get("aiModel", "auto") or "auto",
-        "correlationModel": doc.get("correlationModel", ""),
-        "virusTotal": doc.get("virusTotal", ""),
-        "shodan": doc.get("shodan", ""),
-        "abuseIPDB": doc.get("abuseIPDB", ""),
-        "alienVaultOTX": doc.get("alienVaultOTX", ""),
-        "abuseCH": doc.get("abuseCH", ""),
-    }
+    doc = api_collection.find_one() or {}
+    master = _get_key_encryption_secret() if any(
+        isinstance(doc.get(k), str) and doc.get(k, "").startswith("enc:v1:")
+        for k in SECRET_KEY_FIELDS
+    ) else ""
+    out = {}
+    for field in SECRET_KEY_FIELDS:
+        raw = doc.get(field, "")
+        if isinstance(raw, str) and raw.startswith("enc:v1:") and master:
+            out[field] = decrypt_secret(raw, master)
+        elif isinstance(raw, str):
+            out[field] = raw
+        else:
+            out[field] = ""
+    out["aiModel"] = str(doc.get("aiModel") or "auto").strip() or "auto"
+    out["correlationModel"] = str(doc.get("correlationModel") or "").strip()
+    return out
 
 
 # -----------------------------
@@ -948,7 +962,20 @@ def run_deep_clean_route():
 @app.route("/api/get-keys", methods=["GET"])
 @require_auth
 def get_keys():
-    return jsonify(get_saved_keys()), 200
+    """Return masked key previews and configuration flags (never plaintext secrets)."""
+    keys = get_saved_keys()
+    masked = {field: mask_secret(keys.get(field, "")) for field in SECRET_KEY_FIELDS}
+    configured = {field: bool(keys.get(field, "")) for field in SECRET_KEY_FIELDS}
+    payload = {
+        "masked": masked,
+        "configured": configured,
+        "aiModel": keys.get("aiModel", "auto") or "auto",
+        "correlationModel": keys.get("correlationModel", ""),
+    }
+    resp = make_response(jsonify(payload), 200)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 @app.route("/api/status", methods=["GET"])
@@ -1207,35 +1234,57 @@ def api_recent_top():
 @app.route("/api/save-keys", methods=["POST"])
 @require_auth
 def save_keys():
+    """Validate, encrypt at rest, and partially update API keys & model preferences."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
         return jsonify({"error": "JSON object payload is required"}), 400
 
-    # Remove _id if it exists
-    if "_id" in data:
-        del data["_id"]
+    allowed_fields = set(SECRET_KEY_FIELDS) | set(PREF_KEY_FIELDS)
+    update_doc = {}
+    master = _get_key_encryption_secret()
 
-    # Upsert document including new keys
-    api_collection.update_one(
-        {},
-        {"$set": {
-            "twitter": data.get("twitter", ""),
-            "github": data.get("github", ""),
-            "breachDirectory": data.get("breachDirectory", ""),
-            "openRouter": data.get("openRouter", ""),
-            "gemini": data.get("gemini", ""),
-            "anthropic": data.get("anthropic", ""),
-            "openai": data.get("openai", ""),
-            "aiModel": data.get("aiModel", "auto") or "auto",
-            "correlationModel": data.get("correlationModel", ""),
-            "virusTotal": data.get("virusTotal", ""),
-            "shodan": data.get("shodan", ""),
-            "abuseIPDB": data.get("abuseIPDB", ""),
-            "alienVaultOTX": data.get("alienVaultOTX", ""),
-            "abuseCH": data.get("abuseCH", ""),
-        }},
-        upsert=True
-    )
+    for field in SECRET_KEY_FIELDS:
+        if field not in data:
+            continue
+        val = data.get(field)
+        if val is None:
+            continue
+        if not isinstance(val, str):
+            return jsonify({"error": f"Field '{field}' must be a string"}), 400
+        cleaned = val.strip()
+        if len(cleaned) > 512:
+            return jsonify({"error": f"Field '{field}' exceeds maximum length (512)"}), 400
+        # Ignore masked preview strings accidentally echoed back by older clients
+        if "••••••••" in cleaned:
+            continue
+        if cleaned == "":
+            update_doc[field] = ""
+        elif master:
+            update_doc[field] = encrypt_secret(cleaned, master)
+        else:
+            update_doc[field] = cleaned
+
+    for field in PREF_KEY_FIELDS:
+        if field not in data:
+            continue
+        val = data.get(field)
+        if val is None:
+            continue
+        if not isinstance(val, str):
+            return jsonify({"error": f"Field '{field}' must be a string"}), 400
+        cleaned = val.strip()[:200]
+        if field == "aiModel" and not cleaned:
+            cleaned = "auto"
+        update_doc[field] = cleaned
+
+    if not update_doc:
+        # Ensure unknown keys cannot silently pass when nothing valid was sent
+        unknown = [k for k in data.keys() if k not in allowed_fields and k != "_id"]
+        if unknown:
+            return jsonify({"error": f"Unsupported settings field(s): {', '.join(unknown[:5])}"}), 400
+        return jsonify({"message": "No API key changes to save"}), 200
+
+    api_collection.update_one({}, {"$set": update_doc}, upsert=True)
     return jsonify({"message": "API keys saved successfully"}), 200
 
 

@@ -11,38 +11,33 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 
 def _import_app_module():
-    """Import backend/app.py cleanly with lightweight stubs for optional AI/collector deps."""
-    stubs = {}
-    for mod_name in ("nest_asyncio", "openai", "json_repair", "tweepy", "praw", "feedparser", "lxml"):
+    """Import backend/app.py cleanly with lightweight stubs for optional third-party deps only."""
+    for mod_name in (
+        "nest_asyncio",
+        "openai",
+        "json_repair",
+        "tweepy",
+        "praw",
+        "feedparser",
+        "lxml",
+        "flask_cors",
+        "duckduckgo_search",
+        "ddgs",
+    ):
         if mod_name not in sys.modules:
             m = types.ModuleType(mod_name)
             if mod_name == "nest_asyncio":
                 m.apply = lambda: None
+            elif mod_name == "flask_cors":
+                m.CORS = lambda *a, **kw: None
+            elif mod_name == "openai":
+                m.OpenAI = MagicMock()
+                m.APIError = Exception
+            elif mod_name == "json_repair":
+                m.repair_json = lambda s, *a, **kw: s
+            elif mod_name in ("duckduckgo_search", "ddgs"):
+                m.DDGS = MagicMock()
             sys.modules[mod_name] = m
-            stubs[mod_name] = m
-    if "openai_correlation" not in sys.modules:
-        m = types.ModuleType("openai_correlation")
-        m.run_correlation = lambda *a, **kw: {}
-        m.detect_backends = lambda *a, **kw: {}
-        m.choose_backend = lambda *a, **kw: "rule_based"
-        m.run_deep_clean_correlation = lambda *a, **kw: {}
-        sys.modules["openai_correlation"] = m
-    if "intel_report" not in sys.modules:
-        m = types.ModuleType("intel_report")
-        m.generate_intel_report = lambda *a, **kw: {}
-        sys.modules["intel_report"] = m
-    if "duckduckgo_collector" not in sys.modules:
-        m = types.ModuleType("duckduckgo_collector")
-        m.collect_osint_sync = lambda *a, **kw: {}
-        sys.modules["duckduckgo_collector"] = m
-    if "profile_osint" not in sys.modules:
-        m = types.ModuleType("profile_osint")
-        m.ProfileOSINT = MagicMock()
-        sys.modules["profile_osint"] = m
-    if "flask_cors" not in sys.modules:
-        m = types.ModuleType("flask_cors")
-        m.CORS = lambda *a, **kw: None
-        sys.modules["flask_cors"] = m
 
     import db as db_mod
     import auth as auth_mod

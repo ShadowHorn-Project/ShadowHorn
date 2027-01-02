@@ -60,21 +60,11 @@ const Settings = () => {
   const { theme } = useContext(ThemeContext);
   const isDark = theme === "dark";
 
-  const [apiKeys, setApiKeys] = useState({
-    twitter: "",
-    github: "",
-    breachDirectory: "",
-    openRouter: "",
-    gemini: "",
-    anthropic: "",
-    openai: "",
-    aiModel: "auto",
-    virusTotal: "",
-    shodan: "",
-    abuseIPDB: "",
-    alienVaultOTX: "",
-    abuseCH: "",
-  });
+  const [aiModel, setAiModel] = useState("auto");
+  const [maskedKeys, setMaskedKeys] = useState({});
+  const [configuredKeys, setConfiguredKeys] = useState({});
+  const [draftKeys, setDraftKeys] = useState({});
+  const [clearedKeys, setClearedKeys] = useState({});
 
   const [isLocked, setIsLocked] = useState(true);
   const [revealKeys, setRevealKeys] = useState(false);
@@ -128,37 +118,73 @@ const Settings = () => {
     }
   };
 
-  useEffect(() => {
+  const loadKeys = () => {
     authFetch("/api/get-keys")
       .then((r) => r.json())
       .then((data) => {
-        setApiKeys((prev) => ({ ...prev, ...data }));
+        setMaskedKeys(data?.masked || {});
+        setConfiguredKeys(data?.configured || {});
+        setAiModel(data?.aiModel || "auto");
+        setDraftKeys({});
+        setClearedKeys({});
         setIsLocked(true);
       })
       .catch(() => {
-        setMessage("Failed to load API keys.");
+        setMessage("Failed to load API key status.");
         setMessageType("error");
       });
+  };
+
+  useEffect(() => {
+    loadKeys();
   }, []);
 
-  const handleChange = (e) => {
-    setApiKeys({ ...apiKeys, [e.target.name]: e.target.value });
+  const handleDraftChange = (e) => {
+    const { name, value } = e.target;
+    setDraftKeys((prev) => ({ ...prev, [name]: value }));
+    if (value) {
+      setClearedKeys((prev) => {
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+    }
+  };
+
+  const handleMarkClear = (key) => {
+    setClearedKeys((prev) => ({ ...prev, [key]: true }));
+    setDraftKeys((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   };
 
   const handleSave = async () => {
     try {
+      const payload = { aiModel: aiModel || "auto" };
+      Object.entries(draftKeys).forEach(([k, v]) => {
+        if (typeof v === "string" && v.trim() !== "") {
+          payload[k] = v.trim();
+        }
+      });
+      Object.keys(clearedKeys).forEach((k) => {
+        if (clearedKeys[k]) payload[k] = "";
+      });
+
       const res = await authFetch("/api/save-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(apiKeys),
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error();
-      setIsLocked(true);
-      setMessage("Settings and API keys saved.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to save API keys.");
+      loadKeys();
+      setMessage("Settings and API keys saved (encrypted at rest).");
       setMessageType("success");
       setTimeout(() => setMessage(""), 3500);
-    } catch {
-      setMessage("Failed to save API keys.");
+    } catch (err) {
+      setMessage(err?.message || "Failed to save API keys.");
       setMessageType("error");
       setTimeout(() => setMessage(""), 3500);
     }
@@ -171,7 +197,7 @@ const Settings = () => {
       const res = await authFetch("/api/ai/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: apiKeys.aiModel || "auto" }),
+        body: JSON.stringify({ model: aiModel || "auto" }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -217,12 +243,14 @@ const Settings = () => {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={() => setRevealKeys((r) => !r)} className={secondaryBtnCls}>
-                {revealKeys ? "Hide Keys" : "Show Keys"}
-              </button>
+              {!isLocked && (
+                <button onClick={() => setRevealKeys((r) => !r)} className={secondaryBtnCls}>
+                  {revealKeys ? "Hide Typed Input" : "Show Typed Input"}
+                </button>
+              )}
               {!isLocked ? (
                 <>
-                  <button onClick={() => setIsLocked(true)} className={secondaryBtnCls}>
+                  <button onClick={() => { setIsLocked(true); setDraftKeys({}); setClearedKeys({}); }} className={secondaryBtnCls}>
                     Cancel
                   </button>
                   <button onClick={handleSave} className={primaryBtnCls}>
@@ -285,8 +313,8 @@ const Settings = () => {
                 <div className="md:col-span-7">
                   <select
                     name="aiModel"
-                    value={apiKeys.aiModel || "auto"}
-                    onChange={handleChange}
+                    value={aiModel || "auto"}
+                    onChange={(e) => setAiModel(e.target.value)}
                     disabled={isLocked}
                     className={inputCls(isLocked)}
                   >
@@ -299,14 +327,26 @@ const Settings = () => {
                 </div>
               </div>
 
-              {AI_KEYS.map(({ key, label, hint, url }) => (
+              {AI_KEYS.map(({ key, label, hint, url }) => {
+                const isSet = Boolean(configuredKeys[key]) && !clearedKeys[key];
+                const placeholder = clearedKeys[key]
+                  ? "Will be removed on save"
+                  : isSet
+                    ? `${maskedKeys[key] || "••••••••"} (configured — enter new key to replace)`
+                    : "Not configured";
+                return (
                 <div key={key} className="p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                   <div className="md:col-span-5">
                     <div className="flex items-center gap-2">
                       <label className="text-[13px] font-medium">{label}</label>
-                      {apiKeys[key] && (
+                      {isSet && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                          set
+                          configured
+                        </span>
+                      )}
+                      {clearedKeys[key] && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-red-500/15 text-red-400 border border-red-500/30">
+                          clearing
                         </span>
                       )}
                       <a href={url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-blue-400 hover:underline">
@@ -315,19 +355,30 @@ const Settings = () => {
                     </div>
                     <p className={`text-[12px] mt-0.5 ${mutedCls}`}>{hint}</p>
                   </div>
-                  <div className="md:col-span-7">
+                  <div className="md:col-span-7 flex items-center gap-2">
                     <input
                       type={revealKeys ? "text" : "password"}
                       name={key}
-                      value={apiKeys[key] || ""}
-                      onChange={handleChange}
+                      value={draftKeys[key] || ""}
+                      onChange={handleDraftChange}
                       disabled={isLocked}
-                      placeholder="Not configured"
+                      autoComplete="off"
+                      placeholder={placeholder}
                       className={inputCls(isLocked)}
                     />
+                    {!isLocked && isSet && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkClear(key)}
+                        className="h-9 px-2.5 shrink-0 rounded-md border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[11.5px] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -337,14 +388,26 @@ const Settings = () => {
               <h2 className="text-[14px] font-semibold">OSINT Connectors</h2>
             </div>
             <div className={`divide-y ${divideCls}`}>
-              {OSINT_KEYS.map(({ key, label, hint, url }) => (
+              {OSINT_KEYS.map(({ key, label, hint, url }) => {
+                const isSet = Boolean(configuredKeys[key]) && !clearedKeys[key];
+                const placeholder = clearedKeys[key]
+                  ? "Will be removed on save"
+                  : isSet
+                    ? `${maskedKeys[key] || "••••••••"} (configured — enter new key to replace)`
+                    : "Not configured";
+                return (
                 <div key={key} className="p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                   <div className="md:col-span-5">
                     <div className="flex items-center gap-2">
                       <label className="text-[13px] font-medium">{label}</label>
-                      {apiKeys[key] && (
+                      {isSet && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                          set
+                          configured
+                        </span>
+                      )}
+                      {clearedKeys[key] && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-red-500/15 text-red-400 border border-red-500/30">
+                          clearing
                         </span>
                       )}
                       <a href={url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-blue-400 hover:underline">
@@ -353,19 +416,30 @@ const Settings = () => {
                     </div>
                     <p className={`text-[12px] mt-0.5 ${mutedCls}`}>{hint}</p>
                   </div>
-                  <div className="md:col-span-7">
+                  <div className="md:col-span-7 flex items-center gap-2">
                     <input
                       type={revealKeys ? "text" : "password"}
                       name={key}
-                      value={apiKeys[key] || ""}
-                      onChange={handleChange}
+                      value={draftKeys[key] || ""}
+                      onChange={handleDraftChange}
                       disabled={isLocked}
-                      placeholder="Not configured"
+                      autoComplete="off"
+                      placeholder={placeholder}
                       className={inputCls(isLocked)}
                     />
+                    {!isLocked && isSet && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkClear(key)}
+                        className="h-9 px-2.5 shrink-0 rounded-md border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[11.5px] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -378,14 +452,26 @@ const Settings = () => {
               </p>
             </div>
             <div className={`divide-y ${divideCls}`}>
-              {CTI_KEYS.map(({ key, label, hint, url }) => (
+              {CTI_KEYS.map(({ key, label, hint, url }) => {
+                const isSet = Boolean(configuredKeys[key]) && !clearedKeys[key];
+                const placeholder = clearedKeys[key]
+                  ? "Will be removed on save"
+                  : isSet
+                    ? `${maskedKeys[key] || "••••••••"} (configured — enter new key to replace)`
+                    : "Not configured";
+                return (
                 <div key={key} className="p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                   <div className="md:col-span-5">
                     <div className="flex items-center gap-2">
                       <label className="text-[13px] font-medium">{label}</label>
-                      {apiKeys[key] && (
+                      {isSet && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                          set
+                          configured
+                        </span>
+                      )}
+                      {clearedKeys[key] && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-red-500/15 text-red-400 border border-red-500/30">
+                          clearing
                         </span>
                       )}
                       <a href={url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-blue-400 hover:underline">
@@ -394,19 +480,30 @@ const Settings = () => {
                     </div>
                     <p className={`text-[12px] mt-0.5 ${mutedCls}`}>{hint}</p>
                   </div>
-                  <div className="md:col-span-7">
+                  <div className="md:col-span-7 flex items-center gap-2">
                     <input
                       type={revealKeys ? "text" : "password"}
                       name={key}
-                      value={apiKeys[key] || ""}
-                      onChange={handleChange}
+                      value={draftKeys[key] || ""}
+                      onChange={handleDraftChange}
                       disabled={isLocked}
-                      placeholder="Not configured"
+                      autoComplete="off"
+                      placeholder={placeholder}
                       className={inputCls(isLocked)}
                     />
+                    {!isLocked && isSet && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkClear(key)}
+                        className="h-9 px-2.5 shrink-0 rounded-md border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[11.5px] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
           {/* Account Security — Change Password */}
