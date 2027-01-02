@@ -185,8 +185,16 @@ def sync_graph_into_case(
     new_nodes: list[dict[str, Any]],
     new_edges: list[dict[str, Any]],
     new_trail: list[dict[str, Any]] | None = None,
+    *,
+    prune_prefix: str | None = None,
+    metadata_patch: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Merge new profile nodes/edges into an existing case without losing saved x/y positions."""
+    """Merge profile nodes/edges into an existing case without losing saved x/y positions.
+
+    When ``prune_prefix`` is set (e.g. ``"artifact-"``), nodes in the case with that
+    ID prefix that are no longer present in ``new_nodes`` (and their incident edges)
+    are removed so deleted manual artifacts do not linger in linked Graph Cases.
+    """
     existing = get_case(collection, case_id)
     if not existing:
         return None
@@ -194,6 +202,32 @@ def sync_graph_into_case(
     cur_nodes = list(existing.get("nodes") or [])
     cur_edges = list(existing.get("edges") or [])
     cur_trail = list(existing.get("trail") or [])
+
+    removed_count = 0
+    if prune_prefix:
+        incoming_ids = {
+            (raw.get("data") if isinstance(raw, dict) and "data" in raw else raw).get("id")
+            for raw in (new_nodes or [])
+            if isinstance(raw, dict)
+        }
+        pruned_node_ids = set()
+        kept_nodes = []
+        for n in cur_nodes:
+            nid = (n.get("data") or n).get("id") if isinstance(n, dict) else None
+            if isinstance(nid, str) and nid.startswith(prune_prefix) and nid not in incoming_ids:
+                pruned_node_ids.add(nid)
+                removed_count += 1
+            else:
+                kept_nodes.append(n)
+        if pruned_node_ids:
+            cur_nodes = kept_nodes
+            cur_edges = [
+                e
+                for e in cur_edges
+                if isinstance(e, dict)
+                and (e.get("data") or e).get("source") not in pruned_node_ids
+                and (e.get("data") or e).get("target") not in pruned_node_ids
+            ]
 
     existing_node_ids = {
         (n.get("data") or n).get("id")
@@ -237,18 +271,20 @@ def sync_graph_into_case(
                 seen_trail.add(sig)
                 cur_trail.insert(0, step)
 
-    if added_nodes == 0 and added_edges == 0 and not new_trail:
+    patch: dict[str, Any] = {}
+    if added_nodes > 0 or added_edges > 0 or removed_count > 0 or new_trail:
+        patch["nodes"] = cur_nodes
+        patch["edges"] = cur_edges
+        patch["trail"] = cur_trail[:200]
+    if isinstance(metadata_patch, dict):
+        for k in ("notes", "tags", "severity", "description"):
+            if k in metadata_patch and metadata_patch[k] is not None:
+                patch[k] = metadata_patch[k]
+
+    if not patch:
         return existing
 
-    return update_case(
-        collection,
-        case_id,
-        {
-            "nodes": cur_nodes,
-            "edges": cur_edges,
-            "trail": cur_trail[:200],
-        },
-    )
+    return update_case(collection, case_id, patch)
 
 
 def _group_entities(nodes: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:

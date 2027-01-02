@@ -2590,11 +2590,14 @@ def graph_from_recon(kind, identifier):
         }
     else:
         target = report.get("target") or raw_ident
+        target_ioc_type = report.get("target_type") or detect_ioc_type(target)
+        if target_ioc_type not in ("domain", "ip"):
+            target_ioc_type = "domain"
         root_node = {
-            "id": f"root-domain-{sanitized}",
+            "id": f"root-{target_ioc_type}-{sanitized}",
             "label": target,
             "type": "threat_intel",
-            "ioc_type": "domain",
+            "ioc_type": target_ioc_type,
             "fullIoc": target,
             "isRoot": True,
         }
@@ -2861,7 +2864,7 @@ def api_profiler_update(profile_id):
 
     data_db["unified_profiles"].replace_one({"id": profile_id}, dict(updated))
 
-    # Sync newly added artifact nodes into the linked Graph Case if it exists
+    # Sync added/removed artifacts and updated notes/tags into linked Graph Case if it exists
     linked_cid = updated.get("linked_case_id")
     if linked_cid:
         g = updated.get("graph") or {}
@@ -2870,6 +2873,11 @@ def api_profiler_update(profile_id):
             linked_cid,
             g.get("nodes") or [],
             g.get("edges") or [],
+            prune_prefix="artifact-",
+            metadata_patch={
+                "notes": updated.get("notes"),
+                "tags": updated.get("tags"),
+            },
         )
 
     return jsonify({"status": "success", "profile": updated}), 200

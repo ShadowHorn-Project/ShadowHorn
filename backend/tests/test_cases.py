@@ -179,6 +179,34 @@ class TestPersistentCases(unittest.TestCase):
         self.assertEqual(root_entry["position"], {"x": 120, "y": 240})
         self.assertEqual(synced["source_profile_id"], "prof_abc123")
 
+    def test_sync_graph_into_case_prunes_deleted_artifacts_and_syncs_metadata(self):
+        c = create_case(
+            self.col,
+            {
+                "title": "Profile: bob",
+                "nodes": [
+                    {"data": {"id": "root-1", "label": "@bob", "isRoot": True}, "position": {"x": 50, "y": 60}},
+                    {"data": {"id": "artifact-del1", "label": "phone: 123", "type": "activity"}},
+                ],
+                "edges": [
+                    {"data": {"id": "e-art", "source": "root-1", "target": "artifact-del1", "relationship": "manual phone"}},
+                ],
+            },
+        )
+        synced = sync_graph_into_case(
+            self.col,
+            c["id"],
+            new_nodes=[{"id": "root-1", "label": "@bob", "isRoot": True}],
+            new_edges=[],
+            prune_prefix="artifact-",
+            metadata_patch={"notes": "Updated analyst note", "tags": ["vip", "reviewed"]},
+        )
+        self.assertEqual(synced["node_count"], 1)
+        self.assertEqual(synced["edge_count"], 0)
+        self.assertEqual(synced["notes"], "Updated analyst note")
+        self.assertEqual(synced["tags"], ["vip", "reviewed"])
+        self.assertEqual(synced["nodes"][0]["position"], {"x": 50, "y": 60})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -208,6 +208,7 @@ export function buildDisplayGraphElements(
               label: `+${remainingCount} more`,
               type: "more",
               effType: "more",
+              groupCategory: effType,
               isMoreNode: true,
               groupId,
               remainingCount,
@@ -260,8 +261,15 @@ export function buildDisplayGraphElements(
       const cur = stack.pop();
       if (visited.has(cur)) continue;
       visited.add(cur);
+      const curNode = workingNodes.get(cur)?.data;
+      // Never hide a root node through a cycle back to root
+      if (curNode?.isRoot) continue;
       hiddenIds.add(cur);
-      count += 1;
+      if (curNode?.isMoreNode) {
+        count += Number(curNode.remainingCount || 0);
+      } else {
+        count += 1;
+      }
       for (const nxt of childMap.get(cur) || []) {
         if (!visited.has(nxt)) stack.push(nxt);
       }
@@ -380,8 +388,14 @@ function computeTidyTreePositions(cy, orientation = "lr") {
   };
 
   roots.forEach(buildSpanningFrom);
-  // Any disconnected components
-  for (const id of nodeIds) {
+  // Any disconnected components: prefer in-degree 0, then highest out-degree
+  const remaining = [...nodeIds].filter((id) => !visited.has(id)).sort((a, b) => {
+    const da = inDeg.get(a) || 0;
+    const db = inDeg.get(b) || 0;
+    if (da !== db) return da - db;
+    return (outDeg.get(b) || 0) - (outDeg.get(a) || 0);
+  });
+  for (const id of remaining) {
     if (!visited.has(id)) buildSpanningFrom(id);
   }
 

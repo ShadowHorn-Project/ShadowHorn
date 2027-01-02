@@ -83,6 +83,7 @@ const UnifiedProfiler = () => {
   const [graphLayout, setGraphLayout] = useState("tree-lr");
   const [groupedTree, setGroupedTree] = useState(true);
   const [collapsedIds, setCollapsedIds] = useState(() => new Set());
+  const [expandedPages, setExpandedPages] = useState({});
   const [selectedGraphNode, setSelectedGraphNode] = useState(null);
 
   const syncDraftsFromProfile = useCallback((prof) => {
@@ -380,6 +381,12 @@ const UnifiedProfiler = () => {
     URL.revokeObjectURL(url);
   };
 
+  // Reset graph pagination/collapse when switching active profile
+  useEffect(() => {
+    setCollapsedIds(new Set());
+    setExpandedPages({});
+  }, [activeProfile?.id]);
+
   // Inline Graph elements & stylesheet (shared vector logos + tidy sub-tree grouping)
   const previewElements = useMemo(() => {
     const g = activeProfile?.graph;
@@ -388,8 +395,14 @@ const UnifiedProfiler = () => {
       ...(g.nodes || []).map((n) => ({ data: n })),
       ...(g.edges || []).map((e) => ({ data: e })),
     ];
-    return buildDisplayGraphElements(raw, isDark, { groupedTree, collapsedIds });
-  }, [activeProfile?.graph, isDark, groupedTree, collapsedIds]);
+    return buildDisplayGraphElements(raw, isDark, {
+      groupedTree,
+      collapsedIds,
+      expandedPages,
+      pageSize: 12,
+      paginateLargeGroups: true,
+    });
+  }, [activeProfile?.graph, isDark, groupedTree, collapsedIds, expandedPages]);
 
   const isPreviewTree = graphLayout === "tree-lr" || graphLayout === "tree-tb";
   const previewStylesheet = useMemo(
@@ -437,8 +450,18 @@ const UnifiedProfiler = () => {
   const handlePreviewCyInit = useCallback((cy) => {
     if (previewCyRef.current === cy) return;
     previewCyRef.current = cy;
+    let moreTapTimer = null;
     cy.on("tap", "node", (evt) => {
       const node = evt.target;
+      if (node.data("isMoreNode")) {
+        const gid = node.data("groupId");
+        const nextLimit = node.data("nextLimit");
+        clearTimeout(moreTapTimer);
+        moreTapTimer = setTimeout(() => {
+          setExpandedPages((prev) => ({ ...prev, [gid]: nextLimit }));
+        }, 200);
+        return;
+      }
       setSelectedGraphNode(node.data());
       cy.elements().removeClass("dimmed highlighted");
       const hood = node.closedNeighborhood();
@@ -447,6 +470,12 @@ const UnifiedProfiler = () => {
     });
     cy.on("dbltap", "node", (evt) => {
       const node = evt.target;
+      if (node.data("isMoreNode")) {
+        clearTimeout(moreTapTimer);
+        const gid = node.data("groupId");
+        setExpandedPages((prev) => ({ ...prev, [gid]: Infinity }));
+        return;
+      }
       if (node.data("hasChildren") || node.data("collapsed")) {
         setCollapsedIds((prev) => {
           const next = new Set(prev);

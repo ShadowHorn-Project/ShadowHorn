@@ -4,7 +4,12 @@ import CytoscapeComponent from "react-cytoscapejs";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 import { transformCorrelationToGraph } from "../utils/graphDataTransformer";
-import { GRAPH_TYPE_META as TYPE_META, buildGraphStylesheet, getNodeIconUri } from "../utils/graphIcons";
+import {
+  GRAPH_TYPE_META as TYPE_META,
+  buildGraphStylesheet,
+  getEffectiveNodeType,
+  getNodeIconUri,
+} from "../utils/graphIcons";
 import { applyZoomLOD, buildDisplayGraphElements, runGraphLayout } from "../utils/graphLayout";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
@@ -46,7 +51,17 @@ function classifySeedInput(raw) {
       label: cleaned,
     };
   }
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) {
+  const bareV6 = cleaned.replace(/^\[|\]$/g, "");
+  if (bareV6.includes(":") && !bareV6.includes("://") && /^[0-9a-fA-F:]+$/.test(bareV6) && bareV6.split(":").length >= 3) {
+    return {
+      value: bareV6,
+      transform: "domain_recon",
+      nodeType: "threat_intel",
+      ioc_type: "ip",
+      label: bareV6,
+    };
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned) && !/^https?:\/\//i.test(cleaned)) {
     return {
       value: cleaned,
       transform: "email_intel",
@@ -58,7 +73,13 @@ function classifySeedInput(raw) {
     /^https?:\/\//i.test(cleaned) ||
     /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(cleaned)
   ) {
-    const dom = cleaned.replace(/^https?:\/\//i, "").split("/")[0];
+    let dom = cleaned.replace(/^https?:\/\//i, "").split("/")[0];
+    try {
+      const parsed = new URL(/^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`);
+      if (parsed.hostname) dom = parsed.hostname.replace(/^\[|\]$/g, "");
+    } catch {
+      dom = dom.replace(/:\d+$/, "");
+    }
     return {
       value: dom,
       transform: "domain_recon",
@@ -178,10 +199,23 @@ function getNodePivotActions(node) {
     }
   }
 
-  if (
-    eff === "username" ||
-    (eff === "root" && !rawVal.includes("@") && !rawVal.includes(".") && !/^CVE-/i.test(rawVal))
-  ) {
+  const isHashVal = /^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$/.test(rawVal);
+  const isIPv6Val = rawVal.includes(":") && /^[0-9a-fA-F:\[\]]+$/.test(rawVal);
+  const isIPv4Val = /^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(rawVal);
+  const isRootUsername =
+    eff === "root" &&
+    !isHashVal &&
+    !isIPv6Val &&
+    !isIPv4Val &&
+    node.ioc_type !== "domain" &&
+    node.ioc_type !== "ip" &&
+    node.ioc_type !== "hash" &&
+    node.ioc_type !== "cve" &&
+    !rawVal.includes("@") &&
+    !/^CVE-/i.test(rawVal) &&
+    (node.type === "username" || node.type === "user" || !rawVal.includes("."));
+
+  if (eff === "username" || isRootUsername) {
     actions.push({
       id: "deep_enrich_user",
       label: "Deep Enrich (450+ Sites + Mined Email)",
@@ -335,6 +369,7 @@ const NodeVisualization = () => {
     return stamped;
   }, []);
 
+  const isFilteringActive = Boolean(nodeSearch.trim()) || riskFilter !== "all";
   const displayElements = useMemo(
     () =>
       buildDisplayGraphElements(elements, isDark, {
@@ -342,10 +377,27 @@ const NodeVisualization = () => {
         collapsedIds,
         expandedPages,
         pageSize: 12,
-        paginateLargeGroups: true,
+        paginateLargeGroups: !isFilteringActive,
       }),
-    [elements, isDark, groupedTree, collapsedIds, expandedPages]
+    [elements, isDark, groupedTree, collapsedIds, expandedPages, isFilteringActive]
   );
+
+  // Keep selectedNode metadata (collapsed/hasChildren) synchronized after display rebuilds
+  useEffect(() => {
+    setSelectedNode((prev) => {
+      if (!prev) return prev;
+      const found = displayElements.find((el) => !el.data?.source && el.data?.id === prev.id);
+      if (!found) return prev;
+      if (
+        found.data.collapsed === prev.collapsed &&
+        found.data.hasChildren === prev.hasChildren &&
+        found.data.label === prev.label
+      ) {
+        return prev;
+      }
+      return { ...prev, ...found.data };
+    });
+  }, [displayElements]);
 
   const expandMorePage = useCallback(
     (groupId, nextLimit) => {
@@ -571,14 +623,36 @@ const NodeVisualization = () => {
       .catch(() => {});
   }, [refreshSavedCases]);
 
+  // Generation counter + pending autosave timer to prevent stale async pivots from corrupting a switched case
+  const caseGenRef = useRef(0);
+  const pendingSaveTimerRef = useRef(null);
+
+  const resetViewFilters = useCallback(() => {
+    if (pendingSaveTimerRef.current) {
+      clearTimeout(pendingSaveTimerRef.current);
+      pendingSaveTimerRef.current = null;
+    }
+    caseGenRef.current += 1;
+    setAiAnalysis(null);
+    setExpandedPages({});
+    setCollapsedIds(new Set());
+    setFocusMode(null);
+    setHiddenTypes(new Set());
+    setNodeSearch("");
+    setRiskFilter("all");
+  }, []);
+
   // Load a persisted Case from MongoDB
   const loadSavedCase = useCallback(
     async (caseId) => {
+      resetViewFilters();
+      const myGen = caseGenRef.current;
       setBusyMessage("Loading saved investigation case...");
       setErrorMsg("");
       try {
         const res = await authFetch(`/api/cases/${encodeURIComponent(caseId)}`);
         const data = await res.json();
+        if (caseGenRef.current !== myGen) return;
         if (!res.ok || !data.case) {
           setErrorMsg(data.error || "Case not found");
           return;
@@ -595,6 +669,7 @@ const NodeVisualization = () => {
         setTrail(c.trail || []);
         setSelectedNode(null);
 
+        manualPositionsRef.current.clear();
         const restoredNodes = (c.nodes || []).map((n) => {
           const d = n.data || n;
           const obj = { data: { ...d, effType: d.effType || getEffectiveType(d) } };
@@ -604,18 +679,27 @@ const NodeVisualization = () => {
           return obj;
         });
         const restoredEdges = (c.edges || []).map((e) => ({ data: e.data || e }));
-        const hasValidPositions =
-          restoredNodes.length > 0 &&
-          restoredNodes.every((n) => !!n.position) &&
-          (restoredNodes.length === 1 ||
-            restoredNodes.some((n) => n.position.x !== 0 || n.position.y !== 0));
+        const positionedNodes = restoredNodes.filter((n) => !!n.position);
+        const hasNonZeroPositions =
+          positionedNodes.length > 0 &&
+          (positionedNodes.length === 1 ||
+            positionedNodes.some((n) => n.position.x !== 0 || n.position.y !== 0));
+        if (hasNonZeroPositions) {
+          positionedNodes.forEach((n) => {
+            manualPositionsRef.current.set(n.data.id, n.position);
+          });
+        }
+        const allPositioned = hasNonZeroPositions && positionedNodes.length === restoredNodes.length;
 
         const combined = [...restoredNodes, ...restoredEdges];
         elementsRef.current = combined;
-        setCollapsedIds(new Set());
         setElements(combined);
         setSaveState("saved");
-        runLayout(hasValidPositions && !groupedTree ? "preset" : layoutName);
+        if (allPositioned && !groupedTree) {
+          runLayout("preset", { preserveManual: true });
+        } else {
+          runLayout(layoutName, { preserveManual: hasNonZeroPositions });
+        }
         lastDeepLinkRef.current = `case::${c.id}`;
         setSearchParams({ case: c.id }, { replace: true });
       } catch {
@@ -624,7 +708,7 @@ const NodeVisualization = () => {
         setBusyMessage("");
       }
     },
-    [layoutName, runLayout, setSearchParams]
+    [groupedTree, layoutName, resetViewFilters, runLayout, setSearchParams]
   );
 
   // Delete active Case
@@ -634,6 +718,7 @@ const NodeVisualization = () => {
     try {
       const res = await authFetch(`/api/cases/${encodeURIComponent(activeCaseId)}`, { method: "DELETE" });
       if (res.ok) {
+        resetViewFilters();
         setActiveCaseId(null);
         setSourceProfileId(null);
         setCaseTitle("Untitled Investigation");
@@ -679,15 +764,17 @@ const NodeVisualization = () => {
       elementsRef.current = mergedResult;
       setElements(mergedResult);
       setSaveState((s) => (s === "saving" ? s : "dirty"));
-      runLayout(layoutName);
+      runLayout(layoutName, { preserveManual: !replace && manualPositionsRef.current.size > 0 });
       return mergedResult;
     },
     [layoutName, runLayout]
   );
 
-  // Execute live pivot on a node (auto-saves if a Case is active!)
+  // Execute live pivot on a node (auto-saves if a Case is active, guarded against case switches!)
   const executePivot = useCallback(
     async (transform, value, sourceNodeId) => {
+      const pivotGen = caseGenRef.current;
+      const pivotCaseId = activeCaseId;
       setBusyMessage(`Running ${transform.replace("_", " ")} on ${value}...`);
       setErrorMsg("");
       try {
@@ -697,23 +784,30 @@ const NodeVisualization = () => {
           body: JSON.stringify({ transform, value, source_node_id: sourceNodeId }),
         });
         const data = await res.json();
+        if (caseGenRef.current !== pivotGen) return false;
         if (!res.ok) {
           setErrorMsg(data.error || "Pivot failed");
           return false;
         }
         const merged = mergeGraphElements(data.nodes || [], data.edges || [], false);
         const step = pushTrail({ action: transform.replace("_", " "), target: value, summary: data.summary });
-        if (activeCaseId) {
-          setTimeout(() => {
+        if (pivotCaseId) {
+          if (pendingSaveTimerRef.current) clearTimeout(pendingSaveTimerRef.current);
+          pendingSaveTimerRef.current = setTimeout(() => {
+            if (caseGenRef.current !== pivotGen) return;
             saveActiveCase({ elements: merged, trail: [step, ...trail].slice(0, 60) });
           }, 550);
         }
         return true;
       } catch {
-        setErrorMsg("Unable to reach backend pivot engine");
+        if (caseGenRef.current === pivotGen) {
+          setErrorMsg("Unable to reach backend pivot engine");
+        }
         return false;
       } finally {
-        setBusyMessage("");
+        if (caseGenRef.current === pivotGen) {
+          setBusyMessage("");
+        }
       }
     },
     [activeCaseId, mergeGraphElements, pushTrail, saveActiveCase, trail]
@@ -724,6 +818,9 @@ const NodeVisualization = () => {
     async (rawInput, replace = true) => {
       const spec = classifySeedInput(rawInput);
       if (!spec) return;
+      if (replace) {
+        resetViewFilters();
+      }
       const rootId = `root-${spec.transform}-${spec.value.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
       const rootNode = {
         id: rootId,
@@ -989,7 +1086,7 @@ const NodeVisualization = () => {
         const eff = n.data("effType");
         const hidden =
           hiddenTypes.has(eff) ||
-          (eff === "group" && hiddenTypes.has(n.data("groupCategory")));
+          ((eff === "group" || eff === "more") && hiddenTypes.has(n.data("groupCategory")));
         n.style("display", hidden ? "none" : "element");
       });
 
@@ -1044,11 +1141,17 @@ const NodeVisualization = () => {
   const handleCyInit = useCallback((cy) => {
     if (cyRef.current === cy) return;
     cyRef.current = cy;
+    let moreTapTimer = null;
 
     cy.on("tap", "node", (evt) => {
       const node = evt.target;
       if (node.data("isMoreNode")) {
-        expandMoreRef.current(node.data("groupId"), node.data("nextLimit"));
+        const gid = node.data("groupId");
+        const nextLimit = node.data("nextLimit");
+        clearTimeout(moreTapTimer);
+        moreTapTimer = setTimeout(() => {
+          expandMoreRef.current(gid, nextLimit);
+        }, 200);
         return;
       }
       setSelectedNode(node.data());
@@ -1063,6 +1166,7 @@ const NodeVisualization = () => {
     cy.on("dbltap", "node", (evt) => {
       const node = evt.target;
       if (node.data("isMoreNode")) {
+        clearTimeout(moreTapTimer);
         expandMoreRef.current(node.data("groupId"), Infinity);
         return;
       }
@@ -1311,8 +1415,25 @@ const NodeVisualization = () => {
       fullIoc: val.replace(/^@/, ""),
       description: `Analyst-added ${customNodeType}`,
     };
+    // Resolve synthetic group/more nodes back to their real parent entity ID so we never persist dangling edges
+    const resolveRealAnchor = (sel) => {
+      if (!sel?.id) return null;
+      let rawId = sel.id;
+      if (rawId.startsWith("more::")) rawId = rawId.slice("more::".length);
+      if (rawId.startsWith("grp::")) {
+        const parts = rawId.split("::");
+        if (parts.length >= 3) {
+          const parentId = parts.slice(1, -1).join("::");
+          if (elementsRef.current.some((el) => !el.data?.source && el.data?.id === parentId)) {
+            return parentId;
+          }
+        }
+        return null;
+      }
+      return rawId;
+    };
     const anchor =
-      selectedNode?.id ||
+      resolveRealAnchor(selectedNode) ||
       elementsRef.current.find((el) => !el.data?.source && el.data?.isRoot)?.data?.id ||
       elementsRef.current.find((el) => !el.data?.source)?.data?.id;
     const newEdges = anchor
