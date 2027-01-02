@@ -349,7 +349,8 @@ def generate_comprehensive_report(
     # If the correlation engine produced its own summary or narrative, fold a
     # concise version into the executive summary so it is always visible at
     # the top of the report and in the PDF cover.
-    corr_summary = (profile.get("summary") or "").strip()
+    raw_corr_summary = profile.get("summary")
+    corr_summary = raw_corr_summary.strip() if isinstance(raw_corr_summary, str) else ""
     if corr_summary:
         exec_lines.append(corr_summary)
 
@@ -461,11 +462,13 @@ def generate_comprehensive_report(
     # Threat analysis narrative for PDF
     threat_view = assess_threats(profile, compromised, counts)
     threat_priority = threat_view.get("priority", "medium").capitalize()
-    threat_concerns = threat_view.get("concerns") or "Limited threat indicators"
+    raw_concerns = (threat_view.get("concerns") or "").strip()
+    threat_items = [c.strip() for c in raw_concerns.split("|") if c.strip() and c.strip().lower() != "limited threat indicators"]
+    threat_concerns = raw_concerns or "Limited threat indicators"
 
     report["threat_analysis"] = {
         "analysis": f"Overall threat priority is {threat_priority.lower()} with concerns: {threat_concerns}.",
-        "threat_count": len(threat_concerns.split("|")),
+        "threat_count": len(threat_items),
     }
 
     # IOC structure for PDF (simple grouped lists)
@@ -534,8 +537,8 @@ def compute_counts(profile: Dict) -> Dict[str, Any]:
     repos = profile.get("repositories", [])
     repos_list = repos if isinstance(repos, list) else []
     
-    total_stars = sum(r.get("stars", 0) for r in repos_list if isinstance(r, dict))
-    total_forks = sum(r.get("forks", 0) for r in repos_list if isinstance(r, dict))
+    total_stars = sum(int(r.get("stars") or 0) for r in repos_list if isinstance(r, dict))
+    total_forks = sum(int(r.get("forks") or 0) for r in repos_list if isinstance(r, dict))
     
     return {
         "usernames": len(extract_usernames(profile)),
@@ -606,9 +609,9 @@ def build_platform_items(profile: Dict) -> list:
     if isinstance(usernames, dict):
         for platform, data in usernames.items():
             if isinstance(data, dict):
-                handle = data.get("handle", "Unknown")
-                url = data.get("url", "")
-                bio = data.get("bio", "")
+                handle = data.get("handle") or data.get("username") or "Unknown"
+                url = data.get("url") or ""
+                bio = data.get("bio") or ""
                 
                 value = f"Handle: {handle}"
                 if bio:
@@ -639,15 +642,15 @@ def build_ioc_items(profile: Dict) -> list:
     usernames_obj = profile.get("usernames", {})
     if isinstance(usernames_obj, dict):
         for platform, data in usernames_obj.items():
-            if isinstance(data, dict) and "url" in data:
-                urls.append(data["url"])
+            if isinstance(data, dict) and data.get("url"):
+                urls.append(str(data["url"]))
     
     if urls:
         items.append({"label": "Platform URLs", "value": format_list(urls)})
     
     repos = profile.get("repositories", [])
     if isinstance(repos, list) and repos:
-        repo_urls = [r.get("url") for r in repos if isinstance(r, dict) and "url" in r]
+        repo_urls = [str(r["url"]) for r in repos if isinstance(r, dict) and r.get("url")]
         if repo_urls:
             items.append({"label": "Repository URLs", "value": format_list(repo_urls[:5])})
     

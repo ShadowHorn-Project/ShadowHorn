@@ -610,13 +610,14 @@ def run_correlation_route():
         "prompt": "custom instruction for self mode"  <- optional
     }
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     mode = data.get("mode", "fast")
     custom_prompt = data.get("prompt", "")
     # Optional backend hint from UI: "auto" | "local_flan" | "openrouter"
     backend_hint = (data.get("backend") or "auto").strip().lower()
     # Accept `identifier`, or fall back to `username`, then `email` (email treated as identifier)
-    identifier = (data.get("identifier") or data.get("username") or data.get("email") or "").strip()
+    raw_ident = (data.get("identifier") or data.get("username") or data.get("email") or "").strip()
+    identifier = sanitize_identifier(raw_ident)
     overwrite = bool(data.get("overwrite", False))
 
     if not identifier:
@@ -702,19 +703,18 @@ def run_correlation_route():
                 }), 500
 
             result = run_single("openrouter")
-            if isinstance(result, dict) and result.get("error"):
-                # Return explicit error for OpenRouter without falling back to local,
-                # but include any diagnostic fields from the correlation module
-                # such as raw_response or cleaned_attempt.
+            if not isinstance(result, dict) or result.get("error"):
+                err_msg = result.get("error") if isinstance(result, dict) else "Correlation returned invalid output"
                 resp = {
                     "status": "error",
-                    "error": result.get("error"),
+                    "error": err_msg,
                     "primary_backend": "openrouter",
-                    "primary_error": result.get("error"),
+                    "primary_error": err_msg,
                 }
-                for key in ("raw_response", "cleaned_attempt", "model_used", "models_tried"):
-                    if key in result:
-                        resp[key] = result[key]
+                if isinstance(result, dict):
+                    for key in ("raw_response", "cleaned_attempt", "model_used", "models_tried"):
+                        if key in result:
+                            resp[key] = result[key]
                 return jsonify(resp), 500
 
         # 3) Auto: try OpenRouter first, then local, silently
@@ -751,6 +751,12 @@ def run_correlation_route():
                     "primary_error": last_error,
                 }), 500
 
+        if not isinstance(result, dict) or result.get("error"):
+            return jsonify({
+                "status": "error",
+                "error": result.get("error") if isinstance(result, dict) else "Correlation returned invalid output",
+            }), 500
+
         # Store result under same identifier key as data_db
         doc = {
             "identifier": identifier,
@@ -783,8 +789,9 @@ def run_deep_clean_route():
     
     Returns SSE stream with progress updates, then final result.
     """
-    data = request.get_json() or {}
-    identifier = (data.get("identifier") or data.get("username") or "").strip()
+    data = request.get_json(silent=True) or {}
+    raw_identifier = (data.get("identifier") or data.get("username") or "").strip()
+    identifier = sanitize_identifier(raw_identifier)
     preferred_model = data.get("model")
     overwrite = bool(data.get("overwrite", False))
     
@@ -813,7 +820,12 @@ def run_deep_clean_route():
                 preferred_model=preferred_model,
                 progress_callback=progress_callback,
             )
-            result_holder["result"] = result
+            if not isinstance(result, dict) or result.get("error"):
+                result_holder["error"] = (
+                    result.get("error") if isinstance(result, dict) else "Deep clean returned invalid output"
+                )
+            else:
+                result_holder["result"] = result
         except Exception as e:
             result_holder["error"] = str(e)
         finally:

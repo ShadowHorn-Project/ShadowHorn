@@ -569,7 +569,7 @@ def _correlate_cleaned_data(cleaned_results: List[Dict[str, Any]], identifier: s
     This function understands the cleaned data format from _clean_single_platform.
     """
     base_profile: Dict[str, Any] = {
-        "name": identifier or "",
+        "name": "",
         "profile_type": None,
         "about": None,
         "usernames": {},
@@ -1030,15 +1030,17 @@ def run_deep_clean_correlation(
         # Collection to store cleaned data
         cleaned_coll = data_db.get_collection("cleaned_data")
         
-        # All platform collections to process
+        # All 13 active OSINT & Recon collections
         platform_collections = [
-            "github", "twitter", "reddit", "snapchat", "stackoverflow",
-            "linkedin", "profile_osint", "search_engines", 
-            "breachdirectory", "compromise"
+            "username_hunter", "email_intel", "domain_recon",
+            "github", "twitter", "reddit", "medium",
+            "stackoverflow", "snapchat", "profile_osint",
+            "search_engines", "breachdirectory", "compromise",
         ]
         
         cleaned_results = []
         platforms_found = []
+        cleaning_errors = []
         
         report("loading", "", "Loading collected data...")
         
@@ -1064,6 +1066,12 @@ def run_deep_clean_correlation(
                     preferred_model=preferred_model,
                 )
                 
+                if not isinstance(cleaned, dict) or cleaned.get("error"):
+                    err_msg = cleaned.get("error") if isinstance(cleaned, dict) else "Invalid cleaner output"
+                    cleaning_errors.append(f"{platform}: {err_msg}")
+                    report("error", platform, f"Failed cleaning {platform.upper()}: {err_msg}")
+                    continue
+                
                 # Store cleaned data
                 cleaned_doc = {
                     "identifier": identifier,
@@ -1086,13 +1094,19 @@ def run_deep_clean_correlation(
                     "data": cleaned,
                 })
                 
-                report("cleaned", platform, f"✓ {platform.upper()} cleaned successfully")
+                report("cleaned", platform, f"Cleaned {platform.upper()} successfully")
                 
             except Exception as e:
+                cleaning_errors.append(f"{platform}: {str(e)}")
                 report("error", platform, f"Error cleaning {platform}: {str(e)}")
                 continue
         
         if not cleaned_results:
+            if cleaning_errors:
+                return {
+                    "error": f"Deep clean failed for all {len(platforms_found)} platform(s): {'; '.join(cleaning_errors[:3])}",
+                    "platforms_checked": platform_collections,
+                }
             return {
                 "error": f"No data found to clean for identifier: {identifier}",
                 "platforms_checked": platform_collections,
@@ -1102,17 +1116,17 @@ def run_deep_clean_correlation(
         
         # Step 2: Run correlation on cleaned data using the new correlator
         correlation_result = _correlate_cleaned_data(cleaned_results, identifier)
+        if not isinstance(correlation_result, dict) or correlation_result.get("error"):
+            return correlation_result if isinstance(correlation_result, dict) else {"error": "Correlation produced invalid output"}
         
-        # Add metadata about the deep clean process
+        # Coerce to canonical schema, then attach deep-clean metadata
+        correlation_result = _coerce_profile_schema(correlation_result)
         correlation_result["_deep_clean_meta"] = {
             "platforms_processed": platforms_found,
             "platforms_cleaned": len(cleaned_results),
             "cleaned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "mode": "deep_clean",
         }
-        
-        # Coerce to canonical schema
-        correlation_result = _coerce_profile_schema(correlation_result)
         
         report("complete", "", "Deep clean correlation complete!")
         
@@ -1168,7 +1182,7 @@ def _rule_based_correlation(structured_osint: Any, identifier: Optional[str] = N
     build a clean, deterministic profile JSON.
     """
     base_profile: Dict[str, Any] = {
-        "name": identifier or "",
+        "name": "",
         "profile_type": None,
         "about": None,
         "usernames": {},  # platform -> { handle, url }
@@ -1213,14 +1227,16 @@ def _rule_based_correlation(structured_osint: Any, identifier: Optional[str] = N
             if user.get("name") and not base_profile["name"]:
                 base_profile["name"] = user["name"]
             if gh_login:
+                gh_url = user.get("html_url") or f"https://github.com/{gh_login}"
                 base_profile["usernames"]["github"] = {
                     "handle": gh_login,
-                    "url": user.get("html_url") or f"https://github.com/{gh_login}",
+                    "url": gh_url,
                 }
+                links.setdefault("github", gh_url)
             if user.get("bio") and not base_profile["bio"]:
                 base_profile["bio"] = user["bio"]
             if user.get("email"):
-                emails.add(user["email"])
+                emails.add(str(user["email"]).strip().lower())
             if user.get("location") and not base_profile["primary_location"]:
                 base_profile["primary_location"] = user["location"]
             if user.get("created_at"):
@@ -1576,8 +1592,97 @@ def _rule_based_correlation(structured_osint: Any, identifier: Optional[str] = N
                 compromised = True
                 compromise_notes.append(f"HudsonRock/COMB status: {status} (score {data.get('compromise_score')}).")
 
+    # ---------------- Username Hunter / Email Intel / Domain Recon / Medium ----------------
+    for entry in structured_osint:
+        coll = (entry.get("collection") or "").lower()
+        data = entry.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+
+        if coll == "username_hunter":
+            for prof in (data.get("found_profiles") or [])[:40]:
+                if not isinstance(prof, dict):
+                    continue
+                site = (prof.get("site") or "").strip()
+                url = prof.get("url")
+                if site:
+                    key = site.lower().replace(" ", "_")
+                    base_profile["usernames"].setdefault(key, {
+                        "handle": data.get("username") or identifier,
+                        "url": url,
+                        "bio": (prof.get("metadata") or {}).get("bio"),
+                    })
+                    if url:
+                        links.setdefault(key, url)
+            piv = data.get("pivots") or {}
+            for em in piv.get("emails") or []:
+                if isinstance(em, str) and "@" in em:
+                    emails.add(em.strip().lower())
+            for nm in piv.get("names") or []:
+                if isinstance(nm, str) and nm.strip() and not base_profile["name"]:
+                    base_profile["name"] = nm.strip()
+            for loc in piv.get("locations") or []:
+                if isinstance(loc, str) and loc.strip() and not base_profile["primary_location"]:
+                    base_profile["primary_location"] = loc.strip()
+            for ws in piv.get("websites") or []:
+                if isinstance(ws, str) and ws.strip():
+                    links.setdefault("website", ws.strip())
+
+        elif coll == "email_intel":
+            if data.get("email"):
+                emails.add(str(data["email"]).strip().lower())
+            grav = data.get("gravatar") or {}
+            if grav.get("display_name") and not base_profile["name"]:
+                base_profile["name"] = str(grav["display_name"]).strip()
+            if grav.get("location") and not base_profile["primary_location"]:
+                base_profile["primary_location"] = str(grav["location"]).strip()
+            for alt in (data.get("pgp") or {}).get("alternate_emails") or []:
+                if isinstance(alt, str) and "@" in alt:
+                    emails.add(alt.strip().lower())
+            for acct in (data.get("github") or {}).get("accounts") or []:
+                if isinstance(acct, dict) and acct.get("username"):
+                    gh_url = acct.get("url") or f"https://github.com/{acct['username']}"
+                    base_profile["usernames"].setdefault("github", {"handle": acct["username"], "url": gh_url})
+                    links.setdefault("github", gh_url)
+            breaches = data.get("breaches") or {}
+            hr = data.get("hudsonrock") or {}
+            if breaches.get("breach_count", 0) > 0 or hr.get("compromised"):
+                compromised = True
+                compromise_notes.append(
+                    f"Email Intel: {breaches.get('breach_count', 0)} breach(es), infostealers={hr.get('stealers_count', 0)}."
+                )
+
+        elif coll == "domain_recon":
+            tgt = data.get("target")
+            if tgt:
+                links.setdefault("domain", f"https://{tgt}")
+            cves = (data.get("summary") or {}).get("cves") or []
+            if cves:
+                compromise_notes.append(f"Domain Recon ({tgt}): {len(cves)} exposed CVE(s) observed.")
+
+        elif coll == "medium":
+            prof = data.get("profile") or {}
+            m_user = data.get("resolved_username") or prof.get("username")
+            if m_user:
+                m_url = prof.get("profile_url") or f"https://medium.com/@{m_user}"
+                base_profile["usernames"].setdefault("medium", {"handle": m_user, "url": m_url, "bio": prof.get("bio")})
+                links.setdefault("medium", m_url)
+            m_name = (prof.get("basic_info") or {}).get("name")
+            if m_name and not base_profile["name"]:
+                base_profile["name"] = str(m_name).strip()
+            for art in ((data.get("articles") or {}).get("articles") or prof.get("articles_from_rss") or [])[:10]:
+                if isinstance(art, dict) and art.get("title"):
+                    posts.append({
+                        "platform": "Medium",
+                        "title": str(art["title"])[:120],
+                        "url": art.get("url"),
+                        "date": art.get("publish_date"),
+                    })
+
     # Finalize fields
-    base_profile["emails"] = sorted(e for e in emails if e)
+    if not base_profile["name"]:
+        base_profile["name"] = identifier or ""
+    base_profile["emails"] = sorted({str(e).strip().lower() for e in emails if e})
     base_profile["possible_interests"] = sorted(interests)
     base_profile["links"] = links
     base_profile["repositories"] = repos
@@ -1729,6 +1834,8 @@ def _coerce_profile_schema(raw: Any) -> Dict[str, Any]:
 
     # Ensure classification fields are reasonable
     result = _ensure_profile_classification(result)
+    if isinstance(raw, dict) and isinstance(raw.get("_deep_clean_meta"), dict):
+        result["_deep_clean_meta"] = raw["_deep_clean_meta"]
     return result
 
 
@@ -1818,8 +1925,13 @@ def run_correlation(
             client = get_mongo_client(mongo_uri)
             db = client.get_database("data_db")
             all_data = []
-            # iterate over known collections and pull the `data` field for the identifier
-            coll_names = ["github", "twitter", "reddit", "profile_osint", "search_engines", "breachdirectory", "compromise"]
+            # iterate over all 13 active OSINT & Recon collections for this identifier
+            coll_names = [
+                "username_hunter", "email_intel", "domain_recon",
+                "github", "twitter", "reddit", "medium",
+                "stackoverflow", "snapchat", "profile_osint",
+                "search_engines", "breachdirectory", "compromise",
+            ]
             for name in coll_names:
                 try:
                     coll = db.get_collection(name)
@@ -1830,13 +1942,16 @@ def run_correlation(
                 except Exception:
                     # skip missing collections
                     continue
-            # If we found DB data, use it; otherwise fall back to files
             if all_data:
                 structured_osint = all_data
                 osint_data = json.dumps(all_data, indent=2)
         except Exception:
             osint_data = None
 
+    if identifier and osint_data is None:
+        return {
+            "error": f"No collected OSINT data found for identifier: {identifier}. Run Data Collection or Recon first."
+        }
     if osint_data is None:
         osint_data = load_osint_files()
     prompt = build_prompt(mode, osint_data, custom_prompt)
@@ -1935,10 +2050,8 @@ def run_correlation(
                         if first_model and first_model != model_id:
                             result.setdefault("fallback_from", first_model)
                     return result
-                elif parsed is not None:
-                    return parsed
                 else:
-                    last_error = "Model returned empty response"
+                    last_error = "Model returned non-object JSON response"
                     break
 
             except Exception as e:
