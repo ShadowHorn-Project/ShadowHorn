@@ -514,7 +514,9 @@ func (a *App) cmdLogs(ctx context.Context, args []string) error {
 	follow := fs.Bool("f", false, "follow log output")
 	fs.BoolVar(follow, "follow", false, "follow log output")
 	tail := fs.Int("tail", 100, "number of lines to show from the end")
-	if err := fs.Parse(args); err != nil {
+	// Allow `shadowhorn logs backend -f` as well as `shadowhorn logs -f backend`.
+	reordered := reorderLogsFlags(args)
+	if err := fs.Parse(reordered); err != nil {
 		return err
 	}
 
@@ -527,6 +529,23 @@ func (a *App) cmdLogs(ctx context.Context, args []string) error {
 		service = fs.Arg(0)
 	}
 	return a.RT.Logs(ctx, cfg, service, *follow, *tail)
+}
+
+func reorderLogsFlags(args []string) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "-") {
+			flags = append(flags, arg)
+			if (arg == "--tail" || arg == "-tail") && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		} else {
+			pos = append(pos, arg)
+		}
+	}
+	return append(flags, pos...)
 }
 
 func (a *App) cmdCreds(ctx context.Context, args []string) error {
@@ -552,6 +571,14 @@ func (a *App) cmdCreds(ctx context.Context, args []string) error {
 			}
 		} else if len(newPw) < 4 {
 			return errors.New("password must be at least 4 characters")
+		}
+
+		// Validate updated config BEFORE mutating the backend database so we never
+		// leave MongoDB and config.json out of sync on invalid characters.
+		candidate := *cfg
+		candidate.InitialPassword = newPw
+		if err := candidate.Validate(); err != nil {
+			return err
 		}
 
 		if err := a.RT.ResetPasswordInBackend(ctx, cfg, cfg.Username, newPw); err != nil {

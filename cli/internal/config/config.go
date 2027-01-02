@@ -209,7 +209,7 @@ func (c *Config) UIURL() string {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "localhost"
 	}
-	return fmt.Sprintf("http://%s:%d", host, c.Port)
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(c.Port))
 }
 
 // HealthURL returns the backend health check URL.
@@ -218,7 +218,7 @@ func (c *Config) HealthURL() string {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	return fmt.Sprintf("http://%s:%d/api/health", host, c.APIPort)
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(c.APIPort)) + "/api/health"
 }
 
 // Load reads config.json from dir and applies sensible defaults for any missing fields.

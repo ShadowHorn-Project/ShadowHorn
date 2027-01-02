@@ -9,10 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,14 +97,14 @@ func ClassifyTarget(raw string) (kind string, clean string) {
 	if hashRe.MatchString(s) {
 		return "ioc", strings.ToLower(s)
 	}
-	if strings.Contains(s, "@") && !strings.HasPrefix(s, "@") && !strings.Contains(s, " ") {
-		return "email", strings.ToLower(s)
-	}
 	if strings.HasPrefix(strings.ToLower(s), "http://") || strings.HasPrefix(strings.ToLower(s), "https://") {
 		if u, err := url.Parse(s); err == nil && u.Hostname() != "" {
 			return "domain", strings.ToLower(u.Hostname())
 		}
 		return "domain", s
+	}
+	if strings.Contains(s, "@") && !strings.HasPrefix(s, "@") && !strings.Contains(s, " ") {
+		return "email", strings.ToLower(s)
 	}
 	if ipv4Re.MatchString(s) {
 		return "domain", s
@@ -153,7 +155,7 @@ func backendFallbackURL(cfg *config.Config) string {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	return fmt.Sprintf("http://%s:%d", host, apiPort)
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(apiPort))
 }
 
 func tryLogin(ctx context.Context, client *apiClient, baseURL, user, pass string) (token string, mustChange bool, statusCode int, err error) {
@@ -356,13 +358,13 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 	}
 
 	if statusCode != http.StatusOK || tok == "" {
-		return nil, baseURL, fmt.Errorf("authentication failed at %s (HTTP %d): run `shadowhorn login` to sync your Web UI password, `shadowhorn creds reset` if forgotten, or pass --user/--pass", baseURL, statusCode)
+		return nil, uiBaseURL, fmt.Errorf("authentication failed at %s (HTTP %d): run `shadowhorn login` to sync your Web UI password, `shadowhorn creds reset` if forgotten, or pass --user/--pass", baseURL, statusCode)
 	}
 	if mustChange {
-		return nil, baseURL, fmt.Errorf("account %q requires password rotation first — log in at %s/login or run `shadowhorn creds reset`", user, baseURL)
+		return nil, uiBaseURL, fmt.Errorf("account %q requires password rotation first — log in at %s/login to set a new password", user, uiBaseURL)
 	}
 	client.token = tok
-	return client, baseURL, nil
+	return client, uiBaseURL, nil
 }
 
 func (c *apiClient) postJSON(ctx context.Context, path string, payload any) (map[string]any, int, error) {
@@ -679,6 +681,9 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 		if sErr != nil && status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
 			return sErr
 		}
+		if sErr == nil && status != http.StatusOK && status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+			return fmt.Errorf("username scan stream failed (HTTP %d)", status)
+		}
 	}
 
 	// Fallback to standard JSON endpoint (for --json mode or older backends without /stream).
@@ -693,6 +698,11 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 			return fmt.Errorf("username scan failed (HTTP %d): %v", status, resp["error"])
 		}
 		if asJSON {
+			if outFile != "" {
+				if err := saveJSONReport(outFile, resp["result"]); err != nil {
+					return fmt.Errorf("save report to %s: %w", outFile, err)
+				}
+			}
 			return a.printJSONOut(resp["result"])
 		}
 		res, _ = resp["result"].(map[string]any)
@@ -827,6 +837,11 @@ func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email str
 		return fmt.Errorf("email scan failed (HTTP %d): %v", status, resp["error"])
 	}
 	if asJSON {
+		if outFile != "" {
+			if err := saveJSONReport(outFile, resp["result"]); err != nil {
+				return fmt.Errorf("save report to %s: %w", outFile, err)
+			}
+		}
 		return a.printJSONOut(resp["result"])
 	}
 	res, _ := resp["result"].(map[string]any)
@@ -836,14 +851,18 @@ func (a *App) runEmailScan(ctx context.Context, c *apiClient, baseURL, email str
 
 	fmt.Fprintf(a.Out, "  %s Risk       : %s (%v/100)\n", st.boldCyan("[*]"), st.sevBadge(fmt.Sprint(res["risk_level"])), res["risk_score"])
 	fmt.Fprintf(a.Out, "  %s Mail Stack : %s  %s SPF=%v  DMARC=%v\n",
-		st.boldGreen("[+]"), st.white(fmt.Sprint(dns["mail_provider"])), st.gray("·"), dns["has_spf"], dns["dmarc_policy"])
+		st.boldGreen("[+]"), st.white(sanitizeTerm(fmt.Sprint(dns["mail_provider"]))), st.gray("·"), dns["has_spf"], dns["dmarc_policy"])
 	fmt.Fprintf(a.Out, "  %s Exposure   : Breaches=%v  Info-Stealers=%v\n",
 		st.boldYellow("[!]"), breaches["breach_count"], hr["stealers_count"])
 
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=email&target=%s", baseURL, url.QueryEscape(email))
 	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
 	if outFile != "" {
-		_ = saveJSONReport(outFile, res)
+		if err := saveJSONReport(outFile, res); err != nil {
+			fmt.Fprintf(a.Err, "  Warning: could not save report to %s: %v\n", outFile, err)
+		} else {
+			fmt.Fprintf(a.Out, "  %s Saved JSON report to %s\n\n", st.boldGreen("[+]"), st.white(outFile))
+		}
 	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
@@ -867,6 +886,11 @@ func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target s
 		return fmt.Errorf("domain recon failed (HTTP %d): %v", status, resp["error"])
 	}
 	if asJSON {
+		if outFile != "" {
+			if err := saveJSONReport(outFile, resp["result"]); err != nil {
+				return fmt.Errorf("save report to %s: %w", outFile, err)
+			}
+		}
 		return a.printJSONOut(resp["result"])
 	}
 	res, _ := resp["result"].(map[string]any)
@@ -892,7 +916,11 @@ func (a *App) runDomainScan(ctx context.Context, c *apiClient, baseURL, target s
 	graphURL := fmt.Sprintf("%s/node-visualization?recon=domain&target=%s", baseURL, url.QueryEscape(target))
 	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
 	if outFile != "" {
-		_ = saveJSONReport(outFile, res)
+		if err := saveJSONReport(outFile, res); err != nil {
+			fmt.Fprintf(a.Err, "  Warning: could not save report to %s: %v\n", outFile, err)
+		} else {
+			fmt.Fprintf(a.Out, "  %s Saved JSON report to %s\n\n", st.boldGreen("[+]"), st.white(outFile))
+		}
 	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
@@ -916,6 +944,11 @@ func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string,
 		return fmt.Errorf("IOC lookup failed (HTTP %d): %v", status, resp["error"])
 	}
 	if asJSON {
+		if outFile != "" {
+			if err := saveJSONReport(outFile, resp); err != nil {
+				return fmt.Errorf("save report to %s: %w", outFile, err)
+			}
+		}
 		return a.printJSONOut(resp)
 	}
 	ts, _ := resp["threat_score"].(map[string]any)
@@ -923,8 +956,8 @@ func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string,
 	fmt.Fprintf(a.Out, "  %s Threat     : %s (%v/100)\n", st.boldYellow("[!]"), st.sevBadge(fmt.Sprint(ts["severity"])), ts["score"])
 	if srcs, ok := resp["sources"].(map[string]any); ok {
 		if kev, ok := srcs["cisa_kev"].(map[string]any); ok && kev["in_kev"] == true {
-			fmt.Fprintf(a.Out, "  %s CISA KEV   : %s (%v %v)\n",
-				st.boldRed("[!]"), st.critBadge("ACTIVELY EXPLOITED"), kev["vendor"], kev["product"])
+			fmt.Fprintf(a.Out, "  %s CISA KEV   : %s (%s %s)\n",
+				st.boldRed("[!]"), st.critBadge("ACTIVELY EXPLOITED"), sanitizeTerm(fmt.Sprint(kev["vendor"])), sanitizeTerm(fmt.Sprint(kev["product"])))
 		}
 		if epss, ok := srcs["epss"].(map[string]any); ok && epss["found"] == true {
 			fmt.Fprintf(a.Out, "  %s FIRST EPSS : %s probability (percentile %v%%)\n",
@@ -934,7 +967,11 @@ func (a *App) runIOCScan(ctx context.Context, c *apiClient, baseURL, ioc string,
 	graphURL := fmt.Sprintf("%s/node-visualization?seed=%s", baseURL, url.QueryEscape(ioc))
 	fmt.Fprintf(a.Out, "\n  %s  %s\n\n", st.boldMagenta("Tree Graph :"), st.underline(st.cyan(graphURL)))
 	if outFile != "" {
-		_ = saveJSONReport(outFile, resp)
+		if err := saveJSONReport(outFile, resp); err != nil {
+			fmt.Fprintf(a.Err, "  Warning: could not save report to %s: %v\n", outFile, err)
+		} else {
+			fmt.Fprintf(a.Out, "  %s Saved JSON report to %s\n\n", st.boldGreen("[+]"), st.white(outFile))
+		}
 	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(graphURL)
@@ -961,6 +998,11 @@ func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target,
 		return fmt.Errorf("unified profile failed (HTTP %d): %v", status, resp["error"])
 	}
 	if asJSON {
+		if outFile != "" {
+			if err := saveJSONReport(outFile, resp["profile"]); err != nil {
+				return fmt.Errorf("save report to %s: %w", outFile, err)
+			}
+		}
 		return a.printJSONOut(resp["profile"])
 	}
 
@@ -1000,7 +1042,11 @@ func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target,
 	}
 	fmt.Fprintln(a.Out)
 	if outFile != "" {
-		_ = saveJSONReport(outFile, prof)
+		if err := saveJSONReport(outFile, prof); err != nil {
+			fmt.Fprintf(a.Err, "  Warning: could not save report to %s: %v\n", outFile, err)
+		} else {
+			fmt.Fprintf(a.Out, "  %s Saved JSON report to %s\n\n", st.boldGreen("[+]"), st.white(outFile))
+		}
 	}
 	if openGraph && a.OpenFunc != nil {
 		_ = a.OpenFunc(openURL)
@@ -1009,13 +1055,14 @@ func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target,
 }
 
 func truncateStr(s string, max int) string {
-	if len(s) <= max {
+	r := []rune(s)
+	if len(r) <= max {
 		return s
 	}
 	if max <= 3 {
-		return s[:max]
+		return string(r[:max])
 	}
-	return s[:max-3] + "..."
+	return string(r[:max-3]) + "..."
 }
 
 func printBoxedList(out io.Writer, st ansiStyle, label string, raw any, valColor func(string) string) {

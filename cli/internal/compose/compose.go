@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,21 +135,41 @@ func (c *Client) CheckDockerDaemon(ctx context.Context) error {
 	return ErrDockerDaemonStopped
 }
 
-// CheckComposeV2 verifies `docker compose` (v2 plugin) or standalone
-// `docker-compose` is available.
+var composeMajorRe = regexp.MustCompile(`v?(\d+)\.\d+`)
+
+func isComposeV2Version(raw string) bool {
+	m := composeMajorRe.FindStringSubmatch(strings.TrimSpace(raw))
+	if len(m) < 2 {
+		return false
+	}
+	major, err := strconv.Atoi(m[1])
+	return err == nil && major >= 2
+}
+
+// CheckComposeV2 verifies `docker compose` (v2+ plugin) or standalone
+// `docker-compose` v2+ is available.
 func (c *Client) CheckComposeV2(ctx context.Context) (string, error) {
 	if out, err := c.captureDocker(ctx, "", "compose", "version", "--short"); err == nil {
-		c.useStandalone = false
-		return strings.TrimSpace(out), nil
+		ver := strings.TrimSpace(out)
+		if isComposeV2Version(ver) {
+			c.useStandalone = false
+			return ver, nil
+		}
 	}
 	if hasCmd("docker-compose") {
 		if out, err := c.capture(ctx, "", "docker-compose", "version", "--short"); err == nil {
-			c.useStandalone = true
-			return strings.TrimSpace(out) + " (standalone)", nil
+			ver := strings.TrimSpace(out)
+			if isComposeV2Version(ver) {
+				c.useStandalone = true
+				return ver + " (standalone)", nil
+			}
 		}
 		if out, err := c.capture(ctx, "", "docker-compose", "--version"); err == nil {
-			c.useStandalone = true
-			return strings.TrimSpace(out), nil
+			ver := strings.TrimSpace(out)
+			if isComposeV2Version(ver) {
+				c.useStandalone = true
+				return ver, nil
+			}
 		}
 	}
 	return "", errors.New("docker compose v2 is not available (install Docker Compose plugin v2+)")
@@ -187,8 +209,8 @@ func (c *Client) composeCmd(cfg *config.Config, useSource bool, extra ...string)
 	}
 
 	if c.useSudo {
-		// Pass -E so HOME (and ~/.docker/cli-plugins) is preserved under sudo.
-		args = append([]string{"-E", bin}, args...)
+		// Preserve only HOME (for ~/.docker/cli-plugins) rather than the full caller environment.
+		args = append([]string{"--preserve-env=HOME", bin}, args...)
 		bin = "sudo"
 	}
 	return bin, args, workDir, nil
@@ -233,9 +255,9 @@ func (c *Client) Pull(ctx context.Context, cfg *config.Config) error {
 
 // Up starts the ShadowHorn stack in detached mode.
 func (c *Client) Up(ctx context.Context, cfg *config.Config, build bool) error {
-	useSource := build && cfg.SourceDir != ""
+	useSource := cfg.SourceDir != ""
 	extra := []string{"up", "-d"}
-	if useSource {
+	if build && useSource {
 		extra = append(extra, "--build")
 	}
 	bin, args, workDir, err := c.composeCmd(cfg, useSource, extra...)
@@ -260,10 +282,10 @@ func (c *Client) Down(ctx context.Context, cfg *config.Config, wipeVolumes bool)
 	return c.stream(ctx, workDir, bin, args...)
 }
 
-// Restart restarts all services in the stack.
+// Restart recreates and restarts all services so updated .env settings take effect.
 func (c *Client) Restart(ctx context.Context, cfg *config.Config) error {
 	useSource := cfg.SourceDir != ""
-	bin, args, workDir, err := c.composeCmd(cfg, useSource, "restart")
+	bin, args, workDir, err := c.composeCmd(cfg, useSource, "up", "-d", "--force-recreate")
 	if err != nil {
 		return err
 	}
@@ -424,7 +446,7 @@ func WaitForHealthy(ctx context.Context, healthURL string, timeout time.Duration
 
 func (c *Client) captureDocker(ctx context.Context, workDir string, args ...string) (string, error) {
 	if c.useSudo {
-		all := append([]string{"-E", "docker"}, args...)
+		all := append([]string{"--preserve-env=HOME", "docker"}, args...)
 		return c.capture(ctx, workDir, "sudo", all...)
 	}
 	return c.capture(ctx, workDir, "docker", args...)
