@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import datetime
 import html
+import ipaddress
+import logging
 import re
 import time
 import uuid
@@ -107,16 +109,38 @@ def _now_iso() -> str:
     )
 
 
+def _is_generic_host(host: str) -> bool:
+    h = _norm_host(host)
+    if not h:
+        return True
+    if h in GENERIC_HOST_SKIP:
+        return True
+    return any(h.endswith("." + skip) for skip in GENERIC_HOST_SKIP)
+
+
 def detect_profile_target(raw: str) -> tuple[str, str]:
     """Classify input into (clean_value, kind) where kind is username|email|domain|ip."""
     val = refang(raw or "").strip()
     if not val:
         raise ValueError("Target is required")
 
-    if "@" in val and " " not in val and not val.startswith("@"):
+    # Explicit @handle syntax always routes to username (even dotted handles like @john.doe)
+    if val.startswith("@"):
+        return validate_username(val), "username"
+
+    if "@" in val and " " not in val and "://" not in val:
         return validate_email(val), "email"
 
-    # Try domain / IP normalization first (only when it looks like a URL, IP, or dotted domain)
+    # Reject private/loopback/reserved IP literals explicitly instead of falling through to username
+    bare_ip = val.strip("[]")
+    try:
+        ip_obj = ipaddress.ip_address(bare_ip)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        return normalize_target(bare_ip)
+
+    # Try domain / IP normalization when it looks like a URL, IP, or dotted domain
     if "://" in val or "." in val or ":" in val:
         try:
             clean, ttype = normalize_target(val)
@@ -132,14 +156,21 @@ def _extract_custom_domain(url_or_host: str) -> str | None:
     raw = (url_or_host or "").strip()
     if not raw:
         return None
-    host = (urlparse(raw).hostname if "://" in raw else raw).strip().lower().rstrip(".")
-    if host.startswith("www."):
-        host = host[4:]
-    if not host or "." not in host or host in GENERIC_HOST_SKIP:
+    try:
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    except ValueError:
+        return None
+    hostname = parsed.hostname
+    if not hostname:
+        return None
+    host = _norm_host(hostname)
+    if not host or "." not in host or _is_generic_host(host):
         return None
     try:
         clean, ttype = normalize_target(host)
-        return clean if ttype == "domain" else None
+        if ttype != "domain" or _is_generic_host(clean):
+            return None
+        return clean
     except ValueError:
         return None
 
@@ -179,7 +210,7 @@ def compute_unified_correlation(
     ips: set[str] = set()
     ports: set[int] = set()
     cves: set[str] = set()
-    kev_cves: list[str] = []
+    kev_cves_set: set[str] = set()
     technologies: set[str] = set()
     breaches: set[str] = set()
     stealer_hits = 0
@@ -188,19 +219,19 @@ def compute_unified_correlation(
     asns: list[dict[str, Any]] = []
     live_hosts: list[dict[str, Any]] = []
 
-    if target_type == "username":
-        handles.add(target)
-    elif target_type == "email":
-        emails.add(target)
-    elif target_type == "domain":
-        domains.add(target)
-    elif target_type == "ip":
-        ips.add(target)
+    if target_type == "username" and _norm_handle(target):
+        handles.add(_norm_handle(target))
+    elif target_type == "email" and target.strip():
+        emails.add(target.strip().lower())
+    elif target_type == "domain" and _norm_host(target):
+        domains.add(_norm_host(target))
+    elif target_type == "ip" and target.strip():
+        ips.add(target.strip())
 
     # Aggregate Username Hunter reports
     for urep in all_username_reports:
-        if urep.get("username"):
-            handles.add(urep["username"])
+        if _norm_handle(urep.get("username") or ""):
+            handles.add(_norm_handle(urep["username"]))
         for p in urep.get("found_profiles") or []:
             purl = p.get("url") or f"{p.get('site')}:{urep.get('username')}"
             if purl in seen_account_urls:
@@ -216,7 +247,8 @@ def compute_unified_correlation(
             })
         piv = urep.get("pivots") or {}
         for em in piv.get("emails") or []:
-            emails.add(em)
+            if str(em or "").strip():
+                emails.add(str(em).strip().lower())
         for nm in piv.get("names") or []:
             if nm not in names:
                 names.append(nm)
@@ -242,8 +274,8 @@ def compute_unified_correlation(
                 domains.add(d)
         elif atype == "ip":
             ips.add(aval)
-        elif atype in ("username", "alias"):
-            handles.add(aval.lstrip("@"))
+        elif atype in ("username", "alias") and _norm_handle(aval):
+            handles.add(_norm_handle(aval))
         elif atype == "location" and aval not in locations:
             locations.append(aval)
         elif atype == "cve":
@@ -253,13 +285,13 @@ def compute_unified_correlation(
     weak_mail_domains: list[str] = []
     for er in email_reports:
         if er.get("email"):
-            emails.add(er["email"])
+            emails.add(str(er["email"]).strip().lower())
         di = er.get("domain_info") or {}
         if di.get("domain") and di.get("domain_type") == "custom_or_corporate":
-            domains.add(di["domain"])
+            domains.add(_norm_host(di["domain"]))
         ds = er.get("dns_security") or {}
         if di.get("domain") and (not ds.get("has_spf") or ds.get("dmarc_policy") not in ("reject", "quarantine")):
-            weak_mail_domains.append(di["domain"])
+            weak_mail_domains.append(_norm_host(di["domain"]))
         grav = er.get("gravatar") or {}
         if grav.get("found"):
             if grav.get("display_name") and grav["display_name"] not in names:
@@ -267,10 +299,11 @@ def compute_unified_correlation(
             if grav.get("location") and grav["location"] not in locations:
                 locations.append(grav["location"])
         for acc in (er.get("github") or {}).get("accounts") or []:
-            if acc.get("username"):
-                handles.add(acc["username"])
+            if _norm_handle(acc.get("username") or ""):
+                handles.add(_norm_handle(acc["username"]))
         for alt in (er.get("pgp") or {}).get("alternate_emails") or []:
-            emails.add(alt)
+            if str(alt or "").strip():
+                emails.add(str(alt).strip().lower())
         for b in (er.get("breaches") or {}).get("breaches") or []:
             bname = b.get("name") if isinstance(b, dict) else str(b)
             if bname:
@@ -284,14 +317,15 @@ def compute_unified_correlation(
     subdomains_total = 0
     for dr in domain_reports:
         if dr.get("target_type") == "domain" and dr.get("target"):
-            domains.add(dr["target"])
+            domains.add(_norm_host(dr["target"]))
         s = dr.get("summary") or {}
         for ip in s.get("resolved_ips") or []:
-            ips.add(ip)
+            ips.add(str(ip).strip())
         for pt in s.get("open_ports") or []:
             ports.add(int(pt))
         for cve in s.get("cves") or []:
-            cves.add(cve)
+            if str(cve or "").strip():
+                cves.add(str(cve).strip().upper())
         for tech in s.get("technologies") or []:
             technologies.add(tech)
         subdomains_total += int(s.get("subdomains_count") or 0)
@@ -304,8 +338,10 @@ def compute_unified_correlation(
             if not any(x.get("host") == lh.get("host") for x in live_hosts):
                 live_hosts.append(lh)
 
-    # Aggregate CTI Lookups
+    # Aggregate CTI Lookups (keyless + paid Shodan/VT/AbuseIPDB/OTX)
     max_cti_score = 0
+    max_cti_ioc = ""
+    max_cti_severity = ""
     for cr in cti_reports:
         ioc_val = str(cr.get("ioc") or "").strip()
         ioc_kind = str(cr.get("ioc_type") or "").strip().lower()
@@ -319,15 +355,30 @@ def compute_unified_correlation(
         sc = int(ts.get("score") or 0)
         if sc > max_cti_score:
             max_cti_score = sc
+            max_cti_ioc = ioc_val
+            max_cti_severity = str(ts.get("severity") or "high").lower()
         sources = cr.get("sources") or {}
         if (sources.get("cisa_kev") or {}).get("in_kev") and ioc_val:
-            kev_cves.append(ioc_val.upper())
+            kev_cves_set.add(ioc_val.upper())
             cves.add(ioc_val.upper())
         idb = sources.get("internetdb") or {}
-        for pt in idb.get("ports") or []:
-            ports.add(int(pt))
-        for cve in idb.get("vulns") or []:
-            cves.add(cve)
+        if isinstance(idb, dict) and not idb.get("error"):
+            for pt in idb.get("ports") or []:
+                ports.add(int(pt))
+            for cve in idb.get("vulns") or []:
+                if str(cve or "").strip():
+                    cves.add(str(cve).strip().upper())
+        shodan = sources.get("shodan") or {}
+        if isinstance(shodan, dict) and not shodan.get("error"):
+            for pt in shodan.get("ports") or []:
+                ports.add(int(pt))
+            for cve in shodan.get("vulns") or []:
+                if str(cve or "").strip():
+                    cves.add(str(cve).strip().upper())
+            if shodan.get("asn") and ioc_val and not any(x.get("ip") == ioc_val for x in asns):
+                asns.append({"ip": ioc_val, "asn": shodan.get("asn"), "org": shodan.get("org") or ""})
+
+    kev_cves = sorted(kev_cves_set)
 
     # Risk Scoring & Explainable Factors
     risk_score = 0
@@ -411,6 +462,19 @@ def compute_unified_correlation(
 
     if max_cti_score > risk_score:
         risk_score = max_cti_score
+        sev_label = (
+            max_cti_severity
+            if max_cti_severity in ("critical", "high", "medium", "low")
+            else ("critical" if max_cti_score >= 75 else "high" if max_cti_score >= 50 else "medium")
+        )
+        risk_factors.append({
+            "severity": sev_label,
+            "title": f"Elevated Threat Intelligence Reputation ({max_cti_ioc or 'IOC'}: {max_cti_score}/100)",
+            "detail": f"Threat intelligence feeds scored {max_cti_ioc or 'associated indicator'} at {max_cti_score}/100 ({sev_label.upper()}).",
+        })
+        recommendations.append(
+            f"Investigate threat-intelligence detections for {max_cti_ioc or 'flagged indicators'} and block or monitor associated infrastructure."
+        )
 
     risk_score = min(100, risk_score)
     if risk_score >= 75:
@@ -749,43 +813,50 @@ async def run_unified_profile_async(
     gh_token = str(keys.get("github") or "").strip()
     started = time.perf_counter()
 
-    username_report: dict[str, Any] | None = None
+    username_reports: list[dict[str, Any]] = []
     email_reports: list[dict[str, Any]] = []
     domain_reports: list[dict[str, Any]] = []
     cti_reports: list[dict[str, Any]] = []
     stages: list[dict[str, str]] = []
 
-    # Optional secondary clue (e.g. user gave handle + email or domain together)
+    # Optional secondary clue (e.g. user gave handle + email, domain, IP, or CVE together)
     extra_emails: list[str] = []
     extra_domains: list[str] = []
     extra_handles: list[str] = []
+    extra_cves: list[str] = []
     if secondary_hint and secondary_hint.strip():
-        try:
-            sv, sk = detect_profile_target(secondary_hint)
-            if sk == "email":
-                extra_emails.append(sv)
-            elif sk in ("domain", "ip"):
-                extra_domains.append(sv)
-            elif sk == "username":
-                extra_handles.append(sv)
-        except ValueError:
-            pass
+        hint_clean = refang(secondary_hint).strip()
+        if detect_ioc_type(hint_clean) == "cve":
+            extra_cves.append(hint_clean.upper())
+        else:
+            try:
+                sv, sk = detect_profile_target(hint_clean)
+                if sk == "email":
+                    extra_emails.append(sv)
+                elif sk in ("domain", "ip"):
+                    extra_domains.append(sv)
+                elif sk == "username":
+                    extra_handles.append(sv)
+            except ValueError:
+                pass
 
     # Stage 1: Primary Collection
     if target_type == "username":
         if isinstance(precomputed_username, dict) and precomputed_username.get("username"):
-            username_report = precomputed_username
+            primary_urep = precomputed_username
         else:
-            username_report = await hunt_username_async(clean_target)
+            primary_urep = await hunt_username_async(clean_target)
+        username_reports.append(primary_urep)
         stages.append({
             "stage": "Username Footprinting",
             "target": clean_target,
-            "summary": f"{username_report['total_found']}/{username_report['total_checked']} accounts found",
+            "summary": f"{primary_urep['total_found']}/{primary_urep['total_checked']} accounts found",
         })
-        piv = username_report.get("pivots") or {}
+        piv = primary_urep.get("pivots") or {}
         for em in (piv.get("emails") or [])[:2]:
-            if em not in extra_emails:
-                extra_emails.append(em)
+            em_low = str(em).strip().lower()
+            if em_low and em_low not in extra_emails:
+                extra_emails.append(em_low)
         for ws in (piv.get("websites") or [])[:4]:
             d = _extract_custom_domain(ws)
             if d and d not in extra_domains:
@@ -801,10 +872,18 @@ async def run_unified_profile_async(
         })
         di = er.get("domain_info") or {}
         if di.get("domain") and di.get("domain_type") == "custom_or_corporate":
-            extra_domains.append(di["domain"])
+            extra_domains.append(_norm_host(di["domain"]))
         gh_accs = (er.get("github") or {}).get("accounts") or []
         if gh_accs and gh_accs[0].get("username"):
             extra_handles.append(gh_accs[0]["username"])
+        for alt in ((er.get("pgp") or {}).get("alternate_emails") or [])[:2]:
+            alt_low = str(alt or "").strip().lower()
+            if alt_low and alt_low != clean_target.lower() and alt_low not in extra_emails:
+                extra_emails.append(alt_low)
+        for linked in ((er.get("gravatar") or {}).get("linked_accounts") or [])[:2]:
+            uname = linked.get("username") if isinstance(linked, dict) else None
+            if uname and _norm_handle(uname) not in [_norm_handle(x) for x in extra_handles]:
+                extra_handles.append(str(uname).strip())
 
     else:  # domain or ip
         dr = await recon_target_async(clean_target)
@@ -818,14 +897,18 @@ async def run_unified_profile_async(
 
     # Stage 2: Automatic Cross-Domain Chaining (concurrent)
     chain_tasks: list[tuple[str, str, Any]] = []
-    if username_report is None and extra_handles:
-        h = extra_handles[0]
-        chain_tasks.append(("username", h, hunt_username_async(h)))
+    seen_handles_chain = {_norm_handle(u.get("username") or "") for u in username_reports}
+    for h in extra_handles[:2]:
+        nh = _norm_handle(h)
+        if nh and nh not in seen_handles_chain:
+            seen_handles_chain.add(nh)
+            chain_tasks.append(("username", h, hunt_username_async(h)))
+            break
     for em in extra_emails[:2]:
-        if not any(x.get("email") == em for x in email_reports):
+        if not any((x.get("email") or "").lower() == em.lower() for x in email_reports):
             chain_tasks.append(("email", em, analyze_email_async(em, github_token=gh_token)))
     for dom in extra_domains[:2]:
-        if not any(x.get("target") == dom for x in domain_reports):
+        if not any(_norm_host(x.get("target") or "") == _norm_host(dom) for x in domain_reports):
             chain_tasks.append(("domain", dom, recon_target_async(dom)))
 
     if chain_tasks:
@@ -834,7 +917,7 @@ async def run_unified_profile_async(
             if isinstance(res, Exception) or not isinstance(res, dict):
                 continue
             if kind == "username":
-                username_report = res
+                username_reports.append(res)
                 stages.append({"stage": "Pivoted Username Hunt", "target": val, "summary": f"{res['total_found']}/{res['total_checked']} accounts"})
             elif kind == "email":
                 email_reports.append(res)
@@ -846,25 +929,32 @@ async def run_unified_profile_async(
 
     # Stage 3: Threat Intelligence Enrichment (activates user API keys + keyless KEV/EPSS/InternetDB)
     iocs_to_enrich: list[str] = []
+    for cve in extra_cves:
+        if cve not in iocs_to_enrich:
+            iocs_to_enrich.append(cve)
     if target_type in ("domain", "ip") and detect_ioc_type(clean_target) != "unknown":
-        iocs_to_enrich.append(clean_target)
+        if clean_target not in iocs_to_enrich:
+            iocs_to_enrich.append(clean_target)
     for dr in domain_reports:
         for ip in (dr.get("summary") or {}).get("resolved_ips") or []:
             if ip not in iocs_to_enrich and ":" not in ip:
                 iocs_to_enrich.append(ip)
                 break
+        cves_added = 0
         for cve in (dr.get("summary") or {}).get("cves") or []:
-            if cve not in iocs_to_enrich:
-                iocs_to_enrich.append(cve)
-                if len(iocs_to_enrich) >= 3:
+            cve_up = str(cve or "").strip().upper()
+            if cve_up and cve_up not in iocs_to_enrich:
+                iocs_to_enrich.append(cve_up)
+                cves_added += 1
+                if cves_added >= 3 or len(iocs_to_enrich) >= 6:
                     break
 
     if iocs_to_enrich:
         cti_res_list = await asyncio.gather(
-            *(asyncio.to_thread(lookup_ioc, ioc, keys) for ioc in iocs_to_enrich[:3]),
+            *(asyncio.to_thread(lookup_ioc, ioc, keys) for ioc in iocs_to_enrich[:6]),
             return_exceptions=True,
         )
-        for ioc, cres in zip(iocs_to_enrich[:3], cti_res_list):
+        for ioc, cres in zip(iocs_to_enrich[:6], cti_res_list):
             if isinstance(cres, dict) and not cres.get("error"):
                 cti_reports.append(cres)
                 ts = cres.get("threat_score") or {}
@@ -875,10 +965,11 @@ async def run_unified_profile_async(
                 })
 
     # Stage 4: Correlation + Optional AI Executive Assessment + Unified Graph
+    username_report = username_reports[0] if username_reports else None
     correlation = compute_unified_correlation(
         target=clean_target,
         target_type=target_type,
-        username_report=username_report,
+        username_reports=username_reports,
         email_reports=email_reports,
         domain_reports=domain_reports,
         cti_reports=cti_reports,
@@ -896,7 +987,13 @@ async def run_unified_profile_async(
     ai_model_used = f"{ai_res['provider']}:{ai_res['model']}" if ai_res else None
 
     graph = _build_unified_graph(
-        clean_target, target_type, username_report, email_reports, domain_reports, cti_reports
+        clean_target,
+        target_type,
+        username_report,
+        email_reports,
+        domain_reports,
+        cti_reports,
+        username_reports=username_reports,
     )
 
     now = _now_iso()
@@ -924,7 +1021,7 @@ async def run_unified_profile_async(
         },
         "raw_modules": {
             "username": username_report,
-            "usernames": [username_report] if username_report else [],
+            "usernames": username_reports,
             "emails": email_reports,
             "domains": domain_reports,
             "cti": cti_reports,
@@ -1093,11 +1190,14 @@ async def enrich_existing_profile_async(
                 "target": clean_val,
                 "summary": f"{len(s.get('resolved_ips') or [])} IPs, {len(s.get('open_ports') or [])} ports, {len(s.get('cves') or [])} CVEs",
             }
-            # Also enrich domain/IP with CTI feeds
-            cres = await asyncio.to_thread(lookup_ioc, clean_val, keys)
-            if isinstance(cres, dict) and not cres.get("error"):
-                cti_reports = [c for c in cti_reports if (c.get("ioc") or "").lower() != (cres.get("ioc") or "").lower()]
-                cti_reports.append(cres)
+            # Also enrich domain/IP with CTI feeds (best-effort so transient CTI failures never drop recon)
+            try:
+                cres = await asyncio.to_thread(lookup_ioc, clean_val, keys)
+                if isinstance(cres, dict) and not cres.get("error"):
+                    cti_reports = [c for c in cti_reports if (c.get("ioc") or "").lower() != (cres.get("ioc") or "").lower()]
+                    cti_reports.append(cres)
+            except Exception as exc:
+                logging.warning("Best-effort CTI enrichment failed for %s: %s", clean_val, exc)
 
     stages.append(stage_entry)
     merged = dict(profile)

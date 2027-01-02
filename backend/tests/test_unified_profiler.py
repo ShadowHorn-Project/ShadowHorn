@@ -171,6 +171,59 @@ class TestUnifiedProfiler(unittest.TestCase):
         self.assertEqual(len(after_rm["manual_artifacts"]), 0)
         self.assertFalse(any("phone: +1-555-0100" in n.get("label", "") for n in after_rm["graph"]["nodes"]))
 
+    def test_target_routing_rejects_private_ips_and_routes_at_dotted_handles(self):
+        from unified_profiler import _extract_custom_domain
+
+        # @john.doe must route strictly to username, never domain
+        self.assertEqual(detect_profile_target("@john.doe"), ("john.doe", "username"))
+        # Private/loopback IPs must raise ValueError, never fall through to Username Hunter
+        for priv in ("127.0.0.1", "192.168.1.10", "10.0.0.1", "::1"):
+            with self.assertRaises(ValueError):
+                detect_profile_target(priv)
+
+        # Schemeless generic paths, subdomains, and malformed URLs must never bypass skip list or crash
+        self.assertIsNone(_extract_custom_domain("github.com/torvalds"))
+        self.assertIsNone(_extract_custom_domain("https://gist.github.com/torvalds"))
+        self.assertIsNone(_extract_custom_domain("linkedin.com/in/user"))
+        self.assertIsNone(_extract_custom_domain("https://"))
+        self.assertEqual(_extract_custom_domain("www.kernel.org/pub"), "kernel.org")
+
+    def test_shodan_full_api_kev_dedup_and_cti_risk_factor_explanation(self):
+        corr = compute_unified_correlation(
+            target="8.8.8.8",
+            target_type="ip",
+            cti_reports=[
+                {
+                    "ioc": "8.8.8.8",
+                    "ioc_type": "ip",
+                    "threat_score": {"score": 85, "severity": "critical"},
+                    "sources": {
+                        "shodan": {"ports": [443, 8443], "vulns": ["cve-2024-0001"], "asn": "AS15169", "org": "Google LLC"},
+                    },
+                },
+                {
+                    "ioc": "CVE-2021-44228",
+                    "ioc_type": "cve",
+                    "threat_score": {"score": 80, "severity": "critical"},
+                    "sources": {"cisa_kev": {"in_kev": True}},
+                },
+                {
+                    "ioc": "cve-2021-44228",
+                    "ioc_type": "cve",
+                    "threat_score": {"score": 80, "severity": "critical"},
+                    "sources": {"cisa_kev": {"in_kev": True}},
+                },
+            ],
+            api_keys={"shodan": "shodan-demo"},
+        )
+        self.assertIn(8443, corr["entities"]["open_ports"])
+        self.assertIn("CVE-2024-0001", corr["entities"]["cves"])
+        # Duplicate KEV entries must be deduplicated
+        self.assertEqual(corr["entities"]["kev_cves"], ["CVE-2021-44228"])
+        # CTI elevation must add an explanatory risk factor so score/findings never contradict
+        self.assertEqual(corr["risk_score"], 85)
+        self.assertTrue(any("Threat Intelligence Reputation" in f["title"] for f in corr["risk_factors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

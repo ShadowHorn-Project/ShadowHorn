@@ -41,7 +41,7 @@ AI_MODEL_CATALOG: list[dict[str, str]] = [
         "label": "Gemini 3 Flash",
         "family": "gemini",
         "direct_provider": "gemini",
-        "direct_model": "gemini-2.5-flash",
+        "direct_model": "gemini-3-flash-preview",
         "tier": "balanced",
     },
     {
@@ -533,6 +533,7 @@ def analyze_profile_with_ai(
     manual_artifacts: list[dict[str, Any]] | None = None,
     api_keys: dict[str, Any] | None = None,
     model: str | None = None,
+    raise_on_error: bool = False,
 ) -> dict[str, str] | None:
     """Generate an executive analyst brief for a Unified Target Profile using any configured AI provider."""
     info = list_available_ai_models(api_keys)
@@ -576,4 +577,6 @@ def analyze_profile_with_ai(
             "provider": res["provider"],
         }
     except Exception:
+        if raise_on_error:
+            raise
         return None

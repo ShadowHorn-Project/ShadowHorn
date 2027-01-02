@@ -2743,13 +2743,23 @@ def api_profiler_run():
     precomputed_username = None
     if payload.get("reuse_recent_username"):
         try:
-            cached = collections["Username Hunter"].find_one({"identifier": sanitize_identifier(target)})
+            norm_u = sanitize_identifier(target.strip().lstrip("@"))
+            cached = collections["Username Hunter"].find_one({"identifier": norm_u})
             if cached and isinstance(cached.get("data"), dict):
+                cdata = cached["data"]
                 collected_at = cached.get("collected_at")
-                if not isinstance(collected_at, datetime.datetime) or (
+                is_fresh = not isinstance(collected_at, datetime.datetime) or (
                     datetime.datetime.utcnow() - collected_at
-                ).total_seconds() <= 600:
-                    precomputed_username = cached["data"]
+                ).total_seconds() <= 600
+                # Never reuse partial/filtered hunts (--fast, --high-only, or category subsets) as a full profile hunt
+                is_full_hunt = (
+                    not cdata.get("fast_only")
+                    and not cdata.get("high_only")
+                    and not cdata.get("categories_filter")
+                    and int(cdata.get("total_checked") or 0) >= 200
+                )
+                if is_fresh and is_full_hunt:
+                    precomputed_username = cdata
         except Exception:
             precomputed_username = None
 
@@ -3087,15 +3097,18 @@ def api_profiler_ai_analyze(profile_id):
             manual_artifacts=doc.get("manual_artifacts") or [],
             api_keys=keys,
             model=model,
+            raise_on_error=True,
         )
         if not res:
-            return jsonify({"error": "No AI provider configured or model call failed. Check API keys in Settings."}), 400
+            return jsonify({"error": "No AI provider configured. Add an OpenRouter, Gemini, Claude, or OpenAI key in Settings."}), 400
         updated = dict(doc)
         updated["ai_assessment"] = res["summary"]
         updated["ai_model_used"] = f"{res['provider']}:{res['model']}"
         updated["updated_at"] = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         data_db["unified_profiles"].replace_one({"id": profile_id}, dict(updated))
         return jsonify({"status": "success", "profile": updated, "ai": res}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         return _internal_error("AI profile analysis", exc, status=502)
 
