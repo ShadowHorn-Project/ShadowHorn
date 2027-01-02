@@ -150,6 +150,10 @@ Open `http://127.0.0.1:8080`. On first database initialization, the backend cont
 - Renders crisp inline SVG brand icons for **25+ platforms** (GitHub, GitLab, Reddit, X, LinkedIn, Medium, StackOverflow, HackerOne, Keybase, Telegram, etc.) plus distinct typed icons for emails, domains, IPs, ports, CVEs, and threat intelligence artifacts.
 - Automatic collapsible category sub-trees (`Accounts (N)`, `Subdomains (N)`, `CVEs (N)`) with **smart pagination** (`+N more`, sorted highest-signal first), **zoom-adaptive label LOD**, **1-hop / 2-hop Neighborhood Focus**, live risk/search filtering, custom analyst nodes, and persistent node positions.
 
+<div align="center">
+  <img src="src/assets/README_imgs/node-visualization.png" alt="ShadowHorn Interactive Entity Graph correlating accounts, email, domains, IPs, open ports, CVEs, and AI-inferred links" width="94%" />
+</div>
+
 ### 4. Multi-Provider AI Analyst & Correlation
 
 Configure any supported provider under **Settings → API Keys** (encrypted at rest in MongoDB):
