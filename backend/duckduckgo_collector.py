@@ -10,8 +10,10 @@ Usage: collect_osint_sync(query, keywords='')
 
 import asyncio
 import logging
+import os
 import random
 import re
+import socket
 from datetime import datetime
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -246,8 +248,10 @@ class DuckDuckGoOSINT:
         notice = None
         results = []
 
-        timeout = aiohttp.ClientTimeout(total=12)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        family = 0 if (os.environ.get("SHADOWHORN_IPV6") or "").strip().lower() in ("1", "true", "yes") else socket.AF_INET
+        connector = aiohttp.TCPConnector(limit=15, family=family)
+        timeout = aiohttp.ClientTimeout(total=12, sock_connect=5)
+        async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
             ddg_hits, ddg_status = await self.fetch_duckduckgo_html(session, query)
             if ddg_hits:
                 sources_used.append("DuckDuckGo")
@@ -302,6 +306,8 @@ class DuckDuckGoOSINT:
             status = "ok"
         elif ddg_status == "rate_limited":
             status = "rate_limited"
+        elif ddg_status != "ok":
+            status = "unavailable"
         else:
             status = "no_results"
 
@@ -349,6 +355,7 @@ def collect_osint_sync(full_name, keywords=""):
         asyncio.set_event_loop(loop)
         filepath, search_data = loop.run_until_complete(tool.collect_osint(full_name, keywords))
     finally:
+        asyncio.set_event_loop(None)
         loop.close()
     return {"filepath": filepath, **search_data}
 

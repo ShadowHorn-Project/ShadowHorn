@@ -114,11 +114,14 @@ def collect_osint(username, token):
         return user if isinstance(user, dict) else {"status": "unavailable", "notice": "Twitter/X lookup failed."}
 
     user_id = user.get("id")
+    if not user_id:
+        return {"status": "not_found", "notice": "Twitter/X account was not found."}
     data = {
         "status": "ok",
         "meta": {"username": username, "collected_at": int(time.time())},
         "user": user,
     }
+    notices = []
 
     tweets = get_user_tweets(user_id, token)
     if "wait_seconds" in tweets:
@@ -126,7 +129,9 @@ def collect_osint(username, token):
         data["status"] = "partial"
         data["notice"] = tweets.get("notice")
         return data
-    data["tweets"] = tweets.get("data", [])
+    if tweets.get("status") == "unavailable":
+        notices.append(tweets.get("notice") or "Tweets unavailable for this API tier.")
+    data["tweets"] = tweets.get("data", []) if isinstance(tweets.get("data"), list) else []
 
     followers = get_followers(user_id, token)
     if "wait_seconds" in followers:
@@ -134,7 +139,9 @@ def collect_osint(username, token):
         data["status"] = "partial"
         data["notice"] = followers.get("notice")
         return data
-    data["followers"] = followers.get("data", [])
+    if followers.get("status") == "unavailable":
+        notices.append(followers.get("notice") or "Followers endpoint unavailable for this API tier.")
+    data["followers"] = followers.get("data", []) if isinstance(followers.get("data"), list) else []
 
     following = get_following(user_id, token)
     if "wait_seconds" in following:
@@ -142,7 +149,13 @@ def collect_osint(username, token):
         data["status"] = "partial"
         data["notice"] = following.get("notice")
         return data
-    data["following"] = following.get("data", [])
+    if following.get("status") == "unavailable":
+        notices.append(following.get("notice") or "Following endpoint unavailable for this API tier.")
+    data["following"] = following.get("data", []) if isinstance(following.get("data"), list) else []
+
+    if notices:
+        data["status"] = "partial"
+        data["notice"] = "; ".join(dict.fromkeys(notices))
 
     return data
 

@@ -34,8 +34,25 @@ def fetch_breachdirectory(username_or_email: str, api_key: str):
         resp = requests.get(url, headers=headers, timeout=12)
         if resp.status_code == 200:
             body = resp.json()
-            body.setdefault("status", "ok" if body.get("found", 0) else "no_results")
-            result = body
+            if not isinstance(body, dict):
+                result = {
+                    "status": "unavailable",
+                    "success": False,
+                    "found": 0,
+                    "result": [],
+                    "notice": "Unexpected non-object response from BreachDirectory API.",
+                }
+            elif body.get("success") is False and body.get("message"):
+                result = {
+                    "status": "unavailable",
+                    "success": False,
+                    "found": 0,
+                    "result": [],
+                    "notice": f"BreachDirectory API error: {body.get('message')}",
+                }
+            else:
+                body.setdefault("status", "ok" if body.get("found", 0) else "no_results")
+                result = body
         elif resp.status_code in (401, 403):
             result = {
                 "status": "unavailable",

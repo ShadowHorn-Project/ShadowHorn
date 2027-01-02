@@ -550,10 +550,10 @@ def collect_profile_route():
         if isinstance(username, list):
             username = username[0] if username else ""
     
-    identifier = email or domain or username or full_name
+    identifier = email or domain or username or full_name or keyword
 
     if not identifier and not platform_usernames:
-        return jsonify({"error": "Provide at least username, email, domain, or fullname"}), 400
+        return jsonify({"error": "Provide at least username, email, domain, fullname, or keyword"}), 400
     
     if not identifier and platform_usernames:
         identifier = "_".join([f"{k}_{v}" if isinstance(v, str) else f"{k}_{v[0]}" 
@@ -576,16 +576,28 @@ def collect_profile_route():
         )
     )
 
-    # Save JSON files and MongoDB
+    # Save JSON files and MongoDB (never overwrite valid records with error/skipped stubs)
+    _NON_PERSIST_STATUSES = {"skipped", "requires_api_key"}
+    _ERROR_STATUSES = {"rate_limited", "unavailable"}
     for platform, result in results.items():
+        st = str((result or {}).get("status") or "").strip().lower() if isinstance(result, dict) else ""
+        if st in _NON_PERSIST_STATUSES:
+            continue
+        if st in _ERROR_STATUSES or (isinstance(result, dict) and result.get("error") and not result.get("data")):
+            # Preserve existing valid record if one already exists
+            try:
+                if platform in collections and collections[platform].find_one({"identifier": identifier}):
+                    continue
+            except Exception:
+                pass
+            continue
         save_platform_json(identifier, platform, result)
         try:
-            # Store platform-specific username info along with results
             doc_data = {
                 "identifier": identifier,
                 "collected_at": datetime.datetime.utcnow(),
                 "data": result,
-                "query_usernames": platform_usernames  # Store the parsed usernames
+                "query_usernames": platform_usernames
             }
             collections[platform].update_one(
                 {"identifier": identifier},
@@ -595,7 +607,7 @@ def collect_profile_route():
         except Exception as e:
             print(f"MongoDB save error for {platform}: {e}")
 
-    return jsonify({"status": "success", "results": results})
+    return jsonify({"status": "success", "identifier": identifier, "results": results})
 
 # -----------------------------
 # Run-Correlation Route (AI)

@@ -173,5 +173,49 @@ class TestSearchEngineFallback(unittest.TestCase):
         self.assertIn("throttled", res["notice"].lower())
 
 
+class TestCollectorSafetyAndAccuracy(unittest.TestCase):
+    def test_compromise_checker_redacts_passwords_and_marks_unavailable(self):
+        import compromise_checker as cc
+
+        # Plaintext passwords in COMB lines must be masked before storage
+        self.assertEqual(cc._redact_comb_line("alice@example.com:SuperSecret99"), "alice@example.com:************")
+        self.assertTrue(cc.is_email("alice@example.com"))
+        self.assertFalse(cc.is_email("alice@example.com trailing"))
+
+        # Single confirmed breach must be AT RISK (never SAFE)
+        score, status = cc.compute_score({"comb_leaks_found": 0}, {"total_user_services": None, "stealers": []}, {"breach_count": 1})
+        self.assertEqual(score, 8)
+        self.assertEqual(status, "AT RISK")
+
+        # When all feeds fail, status must be UNAVAILABLE (never SAFE)
+        with patch.object(cc, "fetch_comb_leaks", return_value=({"comb_leaks_found": 0, "comb_leaks": []}, "COMB down")), \
+             patch.object(cc, "fetch_hudsonrock", return_value=({"stealers": []}, "HR 400")), \
+             patch.object(cc, "fetch_xposedornot_breaches", return_value=({"breach_count": 0, "breaches": []}, "XON 503")), \
+             patch.object(cc, "save_compromise_result", return_value=None):
+            res = cc.check_user_compromise("alice@example.com")
+        self.assertEqual(res["status"], "UNAVAILABLE")
+
+    def test_reddit_null_timestamp_and_breachdirectory_http200_error(self):
+        import breach_directory as bd
+
+        self.assertIsNone(reddit_collector._fmt_utc_ts(None))
+
+        fake_resp = MagicMock(status_code=200)
+        fake_resp.json.return_value = {"success": False, "message": "Invalid subscription"}
+        with patch("breach_directory.requests.get", return_value=fake_resp), \
+             patch("breach_directory.safe_write_json", return_value=None):
+            res = bd.fetch_breachdirectory("alice@example.com", "key123")
+        self.assertEqual(res["status"], "unavailable")
+        self.assertIn("Invalid subscription", res["notice"])
+
+    def test_github_429_rate_limit_sets_wait_seconds(self):
+        fake_resp = MagicMock(status_code=429, headers={"Retry-After": "42"}, text="secondary rate limit")
+        with patch("github_collector.requests.get", return_value=fake_resp):
+            data, warn, wait = github_collector.safe_get("https://api.github.com/users/torvalds", "")
+        self.assertEqual(data, {})
+        self.assertEqual(wait, 42)
+        self.assertIn("rate limit", warn.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

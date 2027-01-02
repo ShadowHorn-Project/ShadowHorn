@@ -979,9 +979,15 @@ const ReconSuite = () => {
                       <div className={`divide-y ${divideCls}`}>
                         <div className="px-4 py-3 flex items-start justify-between gap-4">
                           <span className={mutedCls}>Public Breaches (XposedOrNot)</span>
-                          <span className={`font-mono text-[12px] font-medium ${(emailResult.breaches?.breach_count || 0) > 0 ? "text-red-400" : "text-emerald-400"}`}>
-                            {emailResult.breaches?.breach_count || 0} found
-                          </span>
+                          {emailResult.breaches?.error ? (
+                            <span className="font-mono text-[12px] text-amber-400">
+                              Unavailable ({emailResult.breaches.error})
+                            </span>
+                          ) : (
+                            <span className={`font-mono text-[12px] font-medium ${(emailResult.breaches?.breach_count || 0) > 0 ? "text-red-400" : "text-emerald-400"}`}>
+                              {emailResult.breaches?.breach_count || 0} found
+                            </span>
+                          )}
                         </div>
                         {emailResult.breaches?.breaches?.length > 0 && (
                           <div className="px-4 py-2.5 flex flex-wrap gap-1.5">
@@ -994,7 +1000,11 @@ const ReconSuite = () => {
                         )}
                         <div className="px-4 py-3 flex items-center justify-between gap-4">
                           <span className={mutedCls}>Info-Stealer Logs (HudsonRock)</span>
-                          {emailResult.hudsonrock?.compromised ? (
+                          {emailResult.hudsonrock?.error ? (
+                            <span className="font-mono text-[12px] text-amber-400">
+                              Unavailable ({emailResult.hudsonrock.error})
+                            </span>
+                          ) : emailResult.hudsonrock?.compromised ? (
                             <span className="font-mono text-[12px] font-medium text-red-400">
                               Compromised ({emailResult.hudsonrock.stealers_count} log(s))
                             </span>

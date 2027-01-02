@@ -51,11 +51,18 @@ def safe_get(url, token, params=None):
     if resp.status_code == 401:
         return {}, "HTTP 401: Configured GitHub token was rejected. Check Settings -> API Keys.", 0
 
-    if resp.status_code == 403 and (
-        "X-RateLimit-Reset" in resp.headers or "rate limit" in resp.text.lower()
+    if resp.status_code == 429 or (
+        resp.status_code == 403
+        and ("X-RateLimit-Reset" in resp.headers or "Retry-After" in resp.headers or "rate limit" in resp.text.lower())
     ):
-        reset_time = int(resp.headers.get("X-RateLimit-Reset", time.time() + 60))
-        wait = max(reset_time - int(time.time()), 0)
+        if "Retry-After" in resp.headers:
+            try:
+                wait = max(int(resp.headers["Retry-After"]), 1)
+            except ValueError:
+                wait = 60
+        else:
+            reset_time = int(resp.headers.get("X-RateLimit-Reset", time.time() + 60))
+            wait = max(reset_time - int(time.time()), 0)
         hint = " Add a free GitHub PAT in Settings for 5,000 req/hr." if not token else ""
         warning = f"GitHub API rate limit reached (resets in ~{wait}s).{hint}"
         logger.warning(warning)

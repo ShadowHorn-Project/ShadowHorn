@@ -40,7 +40,7 @@ DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Cache-Control": "no-cache",
     "Pragma": "no-cache",
     "Sec-Ch-Ua": '"Not_A_Brand";v="8", "Chromium";v="120"',
@@ -243,7 +243,7 @@ def scrape_author_profile_html(username: str, session: requests.Session) -> Dict
                     link_elem = item.find('link')
                     pubdate_elem = item.find('pubDate')
                     description_elem = item.find('description')
-                    author_elem = item.find('creator')
+                    author_elem = item.find('{http://purl.org/dc/elements/1.1/}creator') or item.find('creator')
                     
                     # Collect author names from items
                     if author_elem is not None and author_elem.text:

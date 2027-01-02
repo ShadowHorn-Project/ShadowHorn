@@ -30,7 +30,7 @@ DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     "Accept": "*/*",
     "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Connection": "keep-alive",
 }
 
@@ -774,7 +774,7 @@ def fetch_user_stories(username: str) -> Tuple[List[str], Dict[str, Any]]:
     
     try:
         profile_url = f"https://www.snapchat.com/add/{quote(normalized, safe='')}"
-        response = SESSION.get(profile_url, headers=headers, timeout=10)
+        response = requests.get(profile_url, headers=headers, timeout=10)
         
         if response.status_code == 200:
             html = response.text
@@ -974,7 +974,7 @@ def search_snapchat_user(username: str) -> Optional[Dict[str, Any]]:
     
     try:
         user_url = f"https://www.snapchat.com/add/{quote(normalized, safe='')}"
-        response = SESSION.get(user_url, headers=headers, timeout=10)
+        response = requests.get(user_url, headers=headers, timeout=10)
         
         if response.status_code == 200:
             logging.info("Found user profile: %s", user_url)

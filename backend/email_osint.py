@@ -384,19 +384,21 @@ async def probe_hudsonrock_email(session: aiohttp.ClientSession, email: str) -> 
     url = f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email={quote_plus(email)}"
     try:
         async with session.get(url, headers=headers) as resp:
-            if resp.status != 200:
+            if resp.status == 404:
                 return {"compromised": False, "stealers_count": 0, "stealers": []}
+            if resp.status != 200:
+                return {"compromised": False, "stealers_count": 0, "stealers": [], "error": f"HTTP {resp.status}"}
             data = await resp.json(content_type=None)
-            stealers = data.get("stealers") or []
+            stealers = data.get("stealers") or [] if isinstance(data, dict) else []
             return {
                 "compromised": len(stealers) > 0,
                 "stealers_count": len(stealers),
-                "total_user_services": data.get("total_user_services", 0),
-                "total_corporate_services": data.get("total_corporate_services", 0),
+                "total_user_services": int((data or {}).get("total_user_services") or 0),
+                "total_corporate_services": int((data or {}).get("total_corporate_services") or 0),
                 "stealers": stealers[:10],
             }
-    except Exception:
-        return {"compromised": False, "stealers_count": 0, "stealers": []}
+    except Exception as exc:
+        return {"compromised": False, "stealers_count": 0, "stealers": [], "error": type(exc).__name__}
 
 
 def compute_email_risk(

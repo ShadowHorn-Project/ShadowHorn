@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from "react";
+import React, { useState, useEffect, useContext, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
@@ -60,6 +60,8 @@ const DataCollection = () => {
   const [emailIntelResult, setEmailIntelResult] = useState(null);
   const [domainReconResult, setDomainReconResult] = useState(null);
   const [hunterCategory, setHunterCategory] = useState("All");
+  const cancelledRef = useRef(false);
+  const pausedStateRef = useRef(null);
   const navigate = useNavigate();
 
   const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -91,9 +93,16 @@ const DataCollection = () => {
     return { ...filteredData, platforms: selected };
   };
 
-  const recordCollectedIdent = (payload) => {
+  const recordCollectedIdent = (payload, serverIdentifier = "") => {
     try {
-      const ident = payload.username || payload.email || payload.domain || payload.fullname || "";
+      const ident =
+        serverIdentifier ||
+        payload.email ||
+        payload.domain ||
+        payload.username ||
+        payload.fullname ||
+        payload.keyword ||
+        "";
       if (ident) {
         localStorage.setItem("last_identifier", ident);
         const raw = localStorage.getItem("collected_profiles");
@@ -145,7 +154,7 @@ const DataCollection = () => {
       setOutputs(platforms.map(() => ({ state: "idle", notice: "", payload: null })));
     }
 
-    const ident = data.username || data.email || data.domain || data.fullname || "";
+    const ident = data.email || data.domain || data.username || data.fullname || data.keyword || "";
     try {
       const raw = localStorage.getItem("collected_profiles");
       const parsed = raw ? JSON.parse(raw) : {};
@@ -163,7 +172,7 @@ const DataCollection = () => {
     startProcessingActual(data);
   };
 
-  const startProcessingActual = async (explicitData) => {
+  const startProcessingActual = async (explicitData, startIndex = 0, existingOutputs = null) => {
     const data = explicitData || submittedData[0];
     if (!data?.platforms || data.platforms.length === 0) {
       setMessage("No platforms selected.");
@@ -171,16 +180,30 @@ const DataCollection = () => {
       return;
     }
 
+    cancelledRef.current = false;
+    pausedStateRef.current = null;
     setIsProcessing(true);
-    setMessage("Collection started...");
-    setMessageType("success");
-    setProgressPercent(0);
+    if (startIndex === 0) {
+      setHunterResult(null);
+      setEmailIntelResult(null);
+      setDomainReconResult(null);
+      setMessage("Collection started...");
+      setMessageType("success");
+      setProgressPercent(0);
+    }
     setCurrentPlatform("");
 
-    const newOutputs = platforms.map(() => ({ state: "idle", notice: "", payload: null }));
+    const newOutputs = existingOutputs
+      ? [...existingOutputs]
+      : platforms.map(() => ({ state: "idle", notice: "", payload: null }));
     setOutputs([...newOutputs]);
 
-    for (let i = 0; i < platforms.length; i++) {
+    for (let i = startIndex; i < platforms.length; i++) {
+      if (cancelledRef.current) {
+        setIsProcessing(false);
+        setCurrentPlatform("");
+        return;
+      }
       const platform = platforms[i];
       setCurrentPlatform(platform);
       if (!data.platforms.includes(platform)) {
@@ -200,6 +223,9 @@ const DataCollection = () => {
           body: JSON.stringify({ ...data, platforms: [platform] }),
         });
         const result = await res.json().catch(() => ({}));
+        if (result.identifier) {
+          recordCollectedIdent(data, result.identifier);
+        }
 
         if (!res.ok) {
           newOutputs[i] = {
@@ -220,8 +246,10 @@ const DataCollection = () => {
             payload: platformData,
           };
           setOutputs([...newOutputs]);
+          pausedStateRef.current = { data, nextIndex: i + 1, outputs: [...newOutputs] };
+          setIsProcessing(false);
           startCountdown(platform, platformData.wait_seconds);
-          continue;
+          return;
         }
 
         if (!platformData || Object.keys(platformData).length === 0) {
@@ -281,11 +309,18 @@ const DataCollection = () => {
 
   const continueAfterWait = () => {
     setWaitModal({ show: false, platform: "", seconds: 0 });
-    startProcessingActual();
+    const paused = pausedStateRef.current;
+    if (paused) {
+      startProcessingActual(paused.data, paused.nextIndex, paused.outputs);
+    }
   };
 
   const cancelProcessing = () => {
+    cancelledRef.current = true;
+    pausedStateRef.current = null;
     setWaitModal({ show: false, platform: "", seconds: 0 });
+    setIsProcessing(false);
+    setCurrentPlatform("");
     setMessage("Processing cancelled by user.");
     setMessageType("error");
     setIsProcessing(false);

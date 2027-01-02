@@ -75,6 +75,16 @@ def fetch_trophies(username):
     return [t["data"].get("name") for t in trophies if isinstance(t, dict) and isinstance(t.get("data"), dict)]
 
 
+def _fmt_utc_ts(val):
+    """Format a numeric Unix timestamp cleanly; never fabricate current time on None."""
+    if val is None or val == "":
+        return None
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(val)))
+    except (ValueError, TypeError, OSError):
+        return None
+
+
 def fetch_user_info(username):
     data, code = safe_get(f"/user/{quote(str(username), safe='')}/about.json")
     if code != 200 or not data:
@@ -89,7 +99,7 @@ def fetch_user_info(username):
         "username": user.get("name"),
         "id": user.get("id"),
         "account_created_utc": user.get("created_utc"),
-        "account_creation_date": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(user.get("created_utc", 0))),
+        "account_creation_date": _fmt_utc_ts(user.get("created_utc")),
         "profile_image": user.get("icon_img"),
         "karma": {
             "total": user.get("total_karma"),
@@ -112,7 +122,7 @@ def fetch_posts(username, limit=50):
             "title": post.get("title"),
             "body": post.get("selftext"),
             "subreddit": post.get("subreddit"),
-            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(post.get("created_utc", 0))),
+            "timestamp": _fmt_utc_ts(post.get("created_utc")),
             "upvotes": post.get("ups"),
             "downvotes": post.get("downs"),
             "url": f"https://reddit.com{post.get('permalink', '')}",
@@ -133,7 +143,7 @@ def fetch_comments(username, limit=50):
             "id": comment.get("id"),
             "content": comment.get("body"),
             "subreddit": comment.get("subreddit"),
-            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(comment.get("created_utc", 0))),
+            "timestamp": _fmt_utc_ts(comment.get("created_utc")),
             "score": comment.get("score"),
             "link_url": f"https://reddit.com{comment.get('permalink', '')}",
             "external_links": extract_external_links(comment.get("body", "")),
