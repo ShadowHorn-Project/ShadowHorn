@@ -103,6 +103,7 @@ nest_asyncio.apply()
 # Flask App
 # -----------------------------
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB request body limit
 CORS(app, resources={r"/api/*": {"origins": os.environ.get("CORS_ORIGINS", "*").split(",")}})
 
 # -----------------------------
@@ -143,6 +144,14 @@ collections = {
 OSINT_RESULTS_DIR = Path("osint_results")
 
 
+@app.errorhandler(413)
+def handle_payload_too_large(_exc):
+    return jsonify({
+        "status": "error",
+        "error": "Request payload too large (maximum allowed size is 10 MB).",
+    }), 413
+
+
 @app.errorhandler(500)
 def handle_internal_error(exc):
     logging.exception("Unhandled backend exception: %s", exc)
@@ -150,6 +159,30 @@ def handle_internal_error(exc):
         "status": "error",
         "error": "An unexpected server error occurred. Check backend logs for details.",
     }), 500
+
+
+def parse_int_param(raw, default: int, min_val: int, max_val: int) -> int:
+    """Safely parse and clamp an integer query/body parameter."""
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(min_val, min(max_val, val))
+
+
+def _get_json_dict() -> dict:
+    """Return the parsed JSON body as a dict, or an empty dict if missing/non-object."""
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+def _internal_error(context: str, exc: Exception, status: int = 500, include_status_field: bool = False):
+    """Log the full exception server-side and return a sanitized error payload to clients."""
+    logging.exception("%s failed: %s", context, exc)
+    payload = {"error": f"{context} failed. Check backend logs for details."}
+    if include_status_field:
+        payload["status"] = "error"
+    return jsonify(payload), status
 
 
 def sanitize_identifier(identifier: str) -> str:
@@ -524,17 +557,17 @@ async def collect_async(username, full_name, keyword, selected_platforms, api_ke
 @app.route("/api/collect-profile", methods=["POST"])
 @require_auth
 def collect_profile_route():
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "No data provided"}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({"error": "JSON object payload is required"}), 400
 
-    username_input = data.get("username", "").strip()
-    email = data.get("email", "").strip()
-    domain = data.get("domain", "").strip()
-    full_name = data.get("fullname", "").strip()
-    keyword = data.get("keyword", "").strip()
-    selected_platforms = data.get("platforms", [])
-    mode = data.get("mode", "fast")
+    username_input = str(data.get("username") or "").strip()
+    email = str(data.get("email") or "").strip()
+    domain = str(data.get("domain") or "").strip()
+    full_name = str(data.get("fullname") or "").strip()
+    keyword = str(data.get("keyword") or "").strip()
+    selected_platforms = data.get("platforms") if isinstance(data.get("platforms"), list) else []
+    mode = str(data.get("mode") or "fast").strip()
     prompt = data.get("prompt")
 
     api_keys = get_saved_keys()
@@ -782,7 +815,7 @@ def run_correlation_route():
 
         return jsonify({"status": "success", "result": result}), 200
     except Exception as e:
-        return jsonify({"status": "error", "error": str(e)}), 500
+        return _internal_error("Correlation", e, status=500, include_status_field=True)
 
 
 # -----------------------------
@@ -840,7 +873,8 @@ def run_deep_clean_route():
             else:
                 result_holder["result"] = result
         except Exception as e:
-            result_holder["error"] = str(e)
+            logging.exception("Deep clean correlation failed: %s", e)
+            result_holder["error"] = "Deep clean correlation failed. Check backend logs for details."
         finally:
             progress_queue.put({"type": "done"})
     
@@ -958,7 +992,7 @@ def correlation_backends_status():
             "default_backend": default_backend,
         }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Correlation backend check", e)
 
 
 @app.route("/api/dashboard-summary", methods=["GET"])
@@ -996,7 +1030,7 @@ def dashboard_summary():
 
         return jsonify({"collections": summary, "correlation": {"count": corr_count, "last": corr_last}}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Dashboard summary", e)
 
 
 @app.route("/api/trends", methods=["GET"])
@@ -1004,44 +1038,59 @@ def dashboard_summary():
 def api_trends():
     """Return per-day counts for the last N days for each collection and correlations."""
     try:
-        days = int(request.args.get("days", 14))
+        days = parse_int_param(request.args.get("days"), default=14, min_val=1, max_val=365)
         now = datetime.datetime.utcnow()
         dates = []
-        counts = {}
+        date_to_idx = {}
         for i in range(days - 1, -1, -1):
-            d = (now - datetime.timedelta(days=i)).date()
-            dates.append(d.isoformat())
+            d = (now - datetime.timedelta(days=i)).date().isoformat()
+            date_to_idx[d] = len(dates)
+            dates.append(d)
 
-        # initialize counts per collection
-        for name in collections.keys():
-            counts[name] = [0] * days
+        start_dt = datetime.datetime.fromisoformat(dates[0] + "T00:00:00")
+        end_dt = datetime.datetime.fromisoformat(dates[-1] + "T00:00:00") + datetime.timedelta(days=1)
 
-        # correlations
-        counts["Correlation"] = [0] * days
-
-        # populate counts
-        for idx, day in enumerate(dates):
-            day_start = datetime.datetime.fromisoformat(day + "T00:00:00")
-            day_end = day_start + datetime.timedelta(days=1)
-            for name, coll in collections.items():
-                try:
-                    c = coll.count_documents({"collected_at": {"$gte": day_start, "$lt": day_end}})
-                except Exception:
-                    c = 0
-                counts[name][idx] = c
-
-            # correlations
+        def _count_by_day(coll) -> list[int]:
+            bucket = [0] * days
             try:
-                corr_db = client.get_database("data_correlation")
-                corr_coll = corr_db.get_collection("correlations")
-                c = corr_coll.count_documents({"collected_at": {"$gte": day_start, "$lt": day_end}})
+                pipeline = [
+                    {"$match": {"collected_at": {"$gte": start_dt, "$lt": end_dt}}},
+                    {
+                        "$group": {
+                            "_id": {"$dateToString": {"format": "%Y-%m-%d", "date": "$collected_at"}},
+                            "cnt": {"$sum": 1},
+                        }
+                    },
+                ]
+                for row in coll.aggregate(pipeline):
+                    day_key = row.get("_id")
+                    if day_key in date_to_idx:
+                        bucket[date_to_idx[day_key]] = int(row.get("cnt") or 0)
             except Exception:
-                c = 0
-            counts["Correlation"][idx] = c
+                # Fallback for collections/drivers without $dateToString support
+                for idx, day in enumerate(dates):
+                    day_start = datetime.datetime.fromisoformat(day + "T00:00:00")
+                    day_end = day_start + datetime.timedelta(days=1)
+                    try:
+                        bucket[idx] = coll.count_documents({"collected_at": {"$gte": day_start, "$lt": day_end}})
+                    except Exception:
+                        bucket[idx] = 0
+            return bucket
+
+        counts = {}
+        for name, coll in collections.items():
+            counts[name] = _count_by_day(coll)
+
+        try:
+            corr_db = client.get_database("data_correlation")
+            corr_coll = corr_db.get_collection("correlations")
+            counts["Correlation"] = _count_by_day(corr_coll)
+        except Exception:
+            counts["Correlation"] = [0] * days
 
         return jsonify({"dates": dates, "counts": counts}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Trends query", e)
 
 
 @app.route("/api/profiles", methods=["GET"])
@@ -1117,7 +1166,7 @@ def api_profiles():
         out.sort(key=lambda x: x["last_collected"] or "", reverse=True)
         return jsonify({"profiles": out, "total": len(out)}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Profiles query", e)
 
 
 @app.route("/api/recent-top", methods=["GET"])
@@ -1125,7 +1174,7 @@ def api_profiles():
 def api_recent_top():
     """Return recent correlation docs and top identifiers across collections."""
     try:
-        limit = int(request.args.get("limit", 10))
+        limit = parse_int_param(request.args.get("limit"), default=10, min_val=1, max_val=100)
         # recent correlations
         corr_db = client.get_database("data_correlation")
         corr_coll = corr_db.get_collection("correlations")
@@ -1153,14 +1202,14 @@ def api_recent_top():
 
         return jsonify({"recent_correlations": recent, "top_identifiers": top}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Recent activity query", e)
 
 @app.route("/api/save-keys", methods=["POST"])
 @require_auth
 def save_keys():
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "No data provided"}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({"error": "JSON object payload is required"}), 400
 
     # Remove _id if it exists
     if "_id" in data:
@@ -1225,7 +1274,7 @@ def list_identifiers():
         result.sort(key=lambda x: x["last_collected"] or "", reverse=True)
         return jsonify({"identifiers": result}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("List identifiers", e)
 
 
 @app.route("/api/get-correlation/<identifier>", methods=["GET"])
@@ -1249,7 +1298,7 @@ def get_correlation(identifier):
             "prompt": doc.get("prompt")
         }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Get correlation", e)
 
 
 @app.route("/api/get-osint-data/<identifier>", methods=["GET"])
@@ -1277,7 +1326,7 @@ def get_osint_data(identifier):
             "sources": osint_data
         }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Get OSINT data", e)
 
 
 @app.route("/api/report/pdf", methods=["POST"])
@@ -1330,10 +1379,10 @@ def api_report_intel():
   we prefer the local FLAN engine first, then fall back to OpenRouter/DeepSeek.
   """
   try:
-      payload = request.get_json() or {}
-      identifier = (payload.get("identifier") or "").strip()
-      department = (payload.get("department") or "osint").strip()
-      backend_hint = (payload.get("backend") or "auto").strip().lower()
+      payload = _get_json_dict()
+      identifier = str(payload.get("identifier") or "").strip()
+      department = str(payload.get("department") or "osint").strip()
+      backend_hint = str(payload.get("backend") or "auto").strip().lower()
 
       if not identifier:
           return jsonify({"error": "Missing 'identifier' in request body"}), 400
@@ -1356,7 +1405,7 @@ def api_report_intel():
           "narrative": result.get("narrative", ""),
       }), 200
   except Exception as e:
-      return jsonify({"error": str(e)}), 500
+      return _internal_error("Intel report generation", e)
 
 
 @app.route("/api/report/comprehensive", methods=["POST"])
@@ -1379,8 +1428,8 @@ def api_report_comprehensive():
   }
   """
   try:
-      payload = request.get_json() or {}
-      identifier = (payload.get("identifier") or "").strip()
+      payload = _get_json_dict()
+      identifier = str(payload.get("identifier") or "").strip()
 
       if not identifier:
           return jsonify({"error": "Missing 'identifier' in request body"}), 400
@@ -1399,7 +1448,7 @@ def api_report_comprehensive():
           "report": result,
       }), 200
   except Exception as e:
-      return jsonify({"error": str(e)}), 500
+      return _internal_error("Comprehensive report generation", e)
 
 
 # =============================================================================
@@ -1420,15 +1469,17 @@ inv_collection = data_db["investigations"]
 def create_investigation():
     """Create a new CTI investigation/case."""
     try:
-        payload = request.get_json() or {}
-        name = (payload.get("name") or "").strip()
+        payload = _get_json_dict()
+        name = str(payload.get("name") or "").strip()[:160]
         if not name:
             return jsonify({"error": "Investigation name is required"}), 400
+        raw_tags = payload.get("tags")
+        tags = [str(t).strip()[:40] for t in raw_tags[:50] if str(t).strip()] if isinstance(raw_tags, list) else []
 
         doc = {
             "name": name,
-            "description": (payload.get("description") or "").strip(),
-            "tags": payload.get("tags", []),
+            "description": str(payload.get("description") or "").strip()[:2000],
+            "tags": tags,
             "status": "active",
             "ioc_count": 0,
             "created_at": datetime.datetime.utcnow(),
@@ -1439,7 +1490,7 @@ def create_investigation():
         doc["id"] = doc.pop("_id")
         return jsonify(doc), 201
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Create investigation", e)
 
 
 @app.route("/api/investigations", methods=["GET"])
@@ -1447,14 +1498,15 @@ def create_investigation():
 def list_investigations():
     """List all investigations, newest first."""
     try:
-        cursor = inv_collection.find().sort("updated_at", -1)
+        limit = parse_int_param(request.args.get("limit"), default=100, min_val=1, max_val=500)
+        cursor = inv_collection.find().sort("updated_at", -1).limit(limit)
         investigations = []
         for doc in cursor:
             doc["id"] = str(doc.pop("_id"))
             investigations.append(doc)
         return jsonify({"investigations": investigations}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("List investigations", e)
 
 
 @app.route("/api/investigations/<inv_id>", methods=["GET"])
@@ -1462,6 +1514,8 @@ def list_investigations():
 def get_investigation(inv_id):
     """Get investigation details + its IOCs."""
     try:
+        if not ObjectId.is_valid(inv_id):
+            return jsonify({"error": "Invalid investigation ID"}), 400
         inv = inv_collection.find_one({"_id": ObjectId(inv_id)})
         if not inv:
             return jsonify({"error": "Investigation not found"}), 404
@@ -1472,7 +1526,7 @@ def get_investigation(inv_id):
         ).sort("looked_up_at", -1))
         return jsonify({"investigation": inv, "iocs": iocs}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Get investigation", e)
 
 
 @app.route("/api/investigations/<inv_id>", methods=["DELETE"])
@@ -1480,14 +1534,18 @@ def get_investigation(inv_id):
 def delete_investigation(inv_id):
     """Delete an investigation. Unlinks IOCs (does not delete TI data)."""
     try:
-        inv_collection.delete_one({"_id": ObjectId(inv_id)})
+        if not ObjectId.is_valid(inv_id):
+            return jsonify({"error": "Invalid investigation ID"}), 400
+        res = inv_collection.delete_one({"_id": ObjectId(inv_id)})
+        if res.deleted_count == 0:
+            return jsonify({"error": "Investigation not found"}), 404
         ti_collection.update_many(
             {"investigation_id": inv_id},
             {"$unset": {"investigation_id": ""}}
         )
         return jsonify({"status": "deleted"}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Delete investigation", e)
 
 
 @app.route("/api/investigations/<inv_id>", methods=["PATCH"])
@@ -1495,15 +1553,32 @@ def delete_investigation(inv_id):
 def update_investigation(inv_id):
     """Update investigation name/description/status/tags."""
     try:
-        payload = request.get_json() or {}
+        if not ObjectId.is_valid(inv_id):
+            return jsonify({"error": "Invalid investigation ID"}), 400
+        payload = _get_json_dict()
         update = {"updated_at": datetime.datetime.utcnow()}
-        for field in ("name", "description", "status", "tags"):
-            if field in payload:
-                update[field] = payload[field]
-        inv_collection.update_one({"_id": ObjectId(inv_id)}, {"$set": update})
+        if "name" in payload:
+            name = str(payload.get("name") or "").strip()[:160]
+            if not name:
+                return jsonify({"error": "Investigation name cannot be empty"}), 400
+            update["name"] = name
+        if "description" in payload:
+            update["description"] = str(payload.get("description") or "").strip()[:2000]
+        if "status" in payload:
+            status_val = str(payload.get("status") or "").strip().lower()
+            if status_val not in {"active", "open", "in_progress", "closed"}:
+                return jsonify({"error": "Invalid investigation status"}), 400
+            update["status"] = status_val
+        if "tags" in payload:
+            if not isinstance(payload.get("tags"), list):
+                return jsonify({"error": "tags must be a list of strings"}), 400
+            update["tags"] = [str(t).strip()[:40] for t in payload["tags"][:50] if str(t).strip()]
+        res = inv_collection.update_one({"_id": ObjectId(inv_id)}, {"$set": update})
+        if res.matched_count == 0:
+            return jsonify({"error": "Investigation not found"}), 404
         return jsonify({"status": "updated"}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Update investigation", e)
 
 
 @app.route("/api/threat-intel/lookup", methods=["POST"])
@@ -1515,10 +1590,10 @@ def ti_lookup():
     Optional: { "force": true } to skip cache.
     """
     try:
-        payload = request.get_json() or {}
-        ioc_value = refang(payload.get("ioc") or "").strip()
+        payload = _get_json_dict()
+        ioc_value = refang(str(payload.get("ioc") or "")).strip()
         force = bool(payload.get("force", False))
-        investigation_id = (payload.get("investigation_id") or "").strip() or None
+        investigation_id = str(payload.get("investigation_id") or "").strip() or None
 
         if not ioc_value:
             return jsonify({"error": "Missing 'ioc' in request body"}), 400
@@ -1599,7 +1674,7 @@ def ti_lookup():
             result["investigation_id"] = investigation_id
         return jsonify(result), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Threat intel lookup", e)
 
 
 @app.route("/api/threat-intel/result/<path:ioc_id>", methods=["GET"])
@@ -1613,7 +1688,7 @@ def ti_get_result(ioc_id):
         doc.pop("_id", None)
         return jsonify(doc), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Threat intel result lookup", e)
 
 
 @app.route("/api/threat-intel/history", methods=["GET"])
@@ -1623,7 +1698,7 @@ def ti_history():
     Optional query param: investigation_id to filter by investigation.
     """
     try:
-        limit = int(request.args.get("limit", 50))
+        limit = parse_int_param(request.args.get("limit"), default=50, min_val=1, max_val=500)
         investigation_id = request.args.get("investigation_id", "").strip()
         query = {}
         if investigation_id:
@@ -1636,7 +1711,7 @@ def ti_history():
         history = list(cursor)
         return jsonify({"history": history, "total": len(history)}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Threat intel history query", e)
 
 
 @app.route("/api/threat-intel/bulk-lookup", methods=["POST"])
@@ -1644,12 +1719,12 @@ def ti_history():
 def ti_bulk_lookup():
     """Refang, extract, and enrich multiple IOCs from raw logs or pasted text."""
     try:
-        payload = request.get_json() or {}
-        raw_text = payload.get("text") or ""
+        payload = _get_json_dict()
+        raw_text = str(payload.get("text") or "")
         if isinstance(payload.get("iocs"), list):
             raw_text = "\n".join(str(x) for x in payload["iocs"])
-        investigation_id = (payload.get("investigation_id") or "").strip() or None
-        max_iocs = int(payload.get("max_iocs", 25))
+        investigation_id = str(payload.get("investigation_id") or "").strip() or None
+        max_iocs = parse_int_param(payload.get("max_iocs"), default=25, min_val=1, max_val=100)
         include_private = bool(payload.get("include_private_ips", False))
 
         if not raw_text.strip():
@@ -1692,7 +1767,7 @@ def ti_bulk_lookup():
 
         return jsonify(report), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Bulk threat intel lookup", e)
 
 
 @app.route("/api/threat-intel/export/stix", methods=["GET"])
@@ -1718,7 +1793,7 @@ def ti_export_stix():
         resp.headers["Content-Disposition"] = 'attachment; filename="shadowhorn-cti-stix21.json"'
         return resp
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("STIX export", e)
 
 
 @app.route("/api/threat-intel/export/csv", methods=["GET"])
@@ -1735,7 +1810,7 @@ def ti_export_csv():
         resp.headers["Content-Disposition"] = 'attachment; filename="shadowhorn-cti-iocs.csv"'
         return resp
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("CSV export", e)
 
 
 @app.route("/api/threat-intel/feeds", methods=["GET"])
@@ -1743,12 +1818,12 @@ def ti_export_csv():
 def ti_feeds():
     """Fetch recent threat feed data from abuse.ch and OTX."""
     try:
-        limit = int(request.args.get("limit", 20))
+        limit = parse_int_param(request.args.get("limit"), default=20, min_val=1, max_val=100)
         keys = get_saved_keys()
         feeds = get_threat_feeds(keys, limit=limit)
         return jsonify(feeds), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Threat feeds query", e)
 
 
 @app.route("/api/threat-intel/cve/<cve_id>", methods=["GET"])
@@ -1769,7 +1844,7 @@ def ti_cve_lookup(cve_id):
             )
         return jsonify(result), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("CVE lookup", e)
 
 
 @app.route("/api/threat-intel/cve/search", methods=["GET"])
@@ -1778,14 +1853,14 @@ def ti_cve_search():
     """Search CVEs by keyword."""
     try:
         keyword = request.args.get("q", "").strip()
-        limit = int(request.args.get("limit", 20))
+        limit = parse_int_param(request.args.get("limit"), default=20, min_val=1, max_val=100)
         if not keyword:
             return jsonify({"error": "Provide 'q' query parameter"}), 400
 
         result = search_cves(keyword, limit=limit)
         return jsonify(result), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("CVE search", e)
 
 
 @app.route("/api/threat-intel/dashboard", methods=["GET"])
@@ -1813,7 +1888,7 @@ def ti_dashboard():
             "last_lookup_at": last_at,
         }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("Threat intel dashboard query", e)
 
 
 # =============================================================================
@@ -1825,8 +1900,8 @@ def ti_dashboard():
 def cti_investigation_report():
     """Generate a CTI investigation report for all IOCs in an investigation."""
     try:
-        payload = request.get_json() or {}
-        investigation_id = (payload.get("investigation_id") or "").strip()
+        payload = _get_json_dict()
+        investigation_id = str(payload.get("investigation_id") or "").strip()
         if not investigation_id:
             return jsonify({"error": "Missing investigation_id"}), 400
         result = generate_investigation_report(investigation_id, MONGO_URI)
@@ -1834,7 +1909,7 @@ def cti_investigation_report():
             return jsonify(result), 400
         return jsonify({"status": "success", "report": result}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("CTI investigation report", e)
 
 
 @app.route("/api/report/cti/investigation/pdf", methods=["POST"])
@@ -1842,14 +1917,15 @@ def cti_investigation_report():
 def cti_investigation_report_pdf():
     """Generate PDF for a CTI investigation report."""
     try:
-        payload = request.get_json() or {}
+        payload = _get_json_dict()
         report = payload.get("report")
-        if not report:
+        if not isinstance(report, dict) or not report:
             return jsonify({"error": "Missing report data"}), 400
-        pdf_theme = (payload.get("theme") or "dark").strip().lower()
-        tlp = (payload.get("tlp") or "TLP:AMBER").strip().upper()
+        pdf_theme = str(payload.get("theme") or "dark").strip().lower()
+        tlp = sanitize_tlp(payload.get("tlp"), default="TLP:AMBER")
         pdf_bytes = build_investigation_report_pdf(report, theme=pdf_theme, tlp=tlp)
-        inv_name = report.get("meta", {}).get("investigation_name", "investigation")
+        meta = report.get("meta") if isinstance(report.get("meta"), dict) else {}
+        inv_name = str(meta.get("investigation_name") or "investigation")
         safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', inv_name)[:40]
         filename = f"CTI_{safe_name}_{datetime.datetime.utcnow().strftime('%Y%m%d')}.pdf"
         response = make_response(pdf_bytes)
@@ -1857,7 +1933,7 @@ def cti_investigation_report_pdf():
         response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("CTI investigation PDF export", e)
 
 
 @app.route("/api/report/cti/ioc", methods=["POST"])
@@ -1865,8 +1941,8 @@ def cti_investigation_report_pdf():
 def cti_ioc_report():
     """Generate a deep-dive report for a single IOC."""
     try:
-        payload = request.get_json() or {}
-        ioc_value = (payload.get("ioc") or "").strip()
+        payload = _get_json_dict()
+        ioc_value = str(payload.get("ioc") or "").strip()
         if not ioc_value:
             return jsonify({"error": "Missing 'ioc' in request body"}), 400
         result = generate_ioc_report(ioc_value, MONGO_URI)
@@ -1874,7 +1950,7 @@ def cti_ioc_report():
             return jsonify(result), 400
         return jsonify({"status": "success", "report": result}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("CTI IOC report", e)
 
 
 @app.route("/api/report/cti/ioc/pdf", methods=["POST"])
@@ -1882,14 +1958,15 @@ def cti_ioc_report():
 def cti_ioc_report_pdf():
     """Generate PDF for a single IOC deep-dive report."""
     try:
-        payload = request.get_json() or {}
+        payload = _get_json_dict()
         report = payload.get("report")
-        if not report:
+        if not isinstance(report, dict) or not report:
             return jsonify({"error": "Missing report data"}), 400
-        pdf_theme = (payload.get("theme") or "dark").strip().lower()
-        tlp = (payload.get("tlp") or "TLP:AMBER").strip().upper()
+        pdf_theme = str(payload.get("theme") or "dark").strip().lower()
+        tlp = sanitize_tlp(payload.get("tlp"), default="TLP:AMBER")
         pdf_bytes = build_ioc_report_pdf(report, theme=pdf_theme, tlp=tlp)
-        ioc = report.get("meta", {}).get("ioc", "ioc")
+        meta = report.get("meta") if isinstance(report.get("meta"), dict) else {}
+        ioc = str(meta.get("ioc") or "ioc")
         safe_ioc = re.sub(r'[^a-zA-Z0-9_.-]', '_', ioc)[:40]
         filename = f"IOC_{safe_ioc}_{datetime.datetime.utcnow().strftime('%Y%m%d')}.pdf"
         response = make_response(pdf_bytes)
@@ -1897,7 +1974,7 @@ def cti_ioc_report_pdf():
         response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _internal_error("CTI IOC PDF export", e)
 
 
 @app.route("/api/data-stats", methods=["GET"])
@@ -2198,9 +2275,9 @@ def osint_username_sites():
 @require_auth
 def osint_username_hunt():
     """Run an instant multi-platform async username hunt (120+ sites, zero API keys)."""
-    data = request.get_json() or {}
-    username = (data.get("username") or "").strip()
-    categories = data.get("categories")
+    data = _get_json_dict()
+    username = str(data.get("username") or "").strip()
+    categories = data.get("categories") if isinstance(data.get("categories"), list) else None
     fast_only = bool(data.get("fast_only"))
     high_only = bool(data.get("high_only"))
     if not username:
@@ -2217,7 +2294,7 @@ def osint_username_hunt():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": f"Username hunt failed: {exc}"}), 500
+        return _internal_error("Username hunt", exc)
 
     ident = sanitize_identifier(report["username"])
     save_platform_json(ident, "Username Hunter", report)
@@ -2243,9 +2320,9 @@ def osint_username_hunt():
 @require_auth
 def osint_username_hunt_stream():
     """Stream live username discovery hits via Server-Sent Events (SSE) as each platform resolves."""
-    data = request.get_json() or {}
-    username = (data.get("username") or "").strip()
-    categories = data.get("categories")
+    data = _get_json_dict()
+    username = str(data.get("username") or "").strip()
+    categories = data.get("categories") if isinstance(data.get("categories"), list) else None
     fast_only = bool(data.get("fast_only"))
     high_only = bool(data.get("high_only"))
     if not username:
@@ -2281,7 +2358,8 @@ def osint_username_hunt_stream():
         except ValueError as exc:
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
         except Exception as exc:
-            yield f"data: {json.dumps({'type': 'error', 'error': f'Username hunt failed: {exc}'})}\n\n"
+            logging.exception("Username hunt stream failed: %s", exc)
+            yield f"data: {json.dumps({'type': 'error', 'error': 'Username hunt failed. Check backend logs for details.'})}\n\n"
 
     return Response(
         stream_with_context(_generate()),
@@ -2298,8 +2376,8 @@ def osint_username_hunt_stream():
 @require_auth
 def osint_email_intel():
     """Run keyless email intelligence (DNS, Gravatar, PGP, XposedOrNot, GitHub, HudsonRock)."""
-    data = request.get_json() or {}
-    email = (data.get("email") or "").strip()
+    data = _get_json_dict()
+    email = str(data.get("email") or "").strip()
     if not email:
         return jsonify({"error": "email is required"}), 400
     api_keys = get_saved_keys()
@@ -2310,7 +2388,7 @@ def osint_email_intel():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": f"Email intelligence failed: {exc}"}), 500
+        return _internal_error("Email intelligence", exc)
 
     ident = sanitize_identifier(report["email"])
     save_platform_json(ident, "Email Intel", report)
@@ -2336,8 +2414,8 @@ def osint_email_intel():
 @require_auth
 def osint_domain_recon():
     """Run keyless domain & infrastructure recon (DNS, crt.sh, RDAP, InternetDB, TLS, headers)."""
-    data = request.get_json() or {}
-    target = (data.get("target") or data.get("domain") or "").strip()
+    data = _get_json_dict()
+    target = str(data.get("target") or data.get("domain") or "").strip()
     if not target:
         return jsonify({"error": "target domain or IP is required"}), 400
     try:
@@ -2346,7 +2424,7 @@ def osint_domain_recon():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": f"Domain recon failed: {exc}"}), 500
+        return _internal_error("Domain recon", exc)
 
     ident = sanitize_identifier(report["target"])
     save_platform_json(ident, "Domain Recon", report)
@@ -2372,7 +2450,7 @@ def osint_domain_recon():
 @require_auth
 def osint_recent_runs():
     """Return recent saved Recon runs across username, email, and domain collections."""
-    limit = min(max(int(request.args.get("limit", 25)), 1), 100)
+    limit = parse_int_param(request.args.get("limit"), default=25, min_val=1, max_val=100)
     mapping = [
         ("username", "Username Hunter"),
         ("email", "Email Intel"),
@@ -2488,10 +2566,10 @@ def graph_from_recon(kind, identifier):
 @require_auth
 def graph_pivot_route():
     """Execute an interactive live graph pivot transform on any node (username/email/domain/IP/CVE)."""
-    payload = request.get_json() or {}
-    transform = (payload.get("transform") or "").strip()
-    value = (payload.get("value") or "").strip()
-    source_node_id = (payload.get("source_node_id") or "").strip()
+    payload = _get_json_dict()
+    transform = str(payload.get("transform") or "").strip()
+    value = str(payload.get("value") or "").strip()
+    source_node_id = str(payload.get("source_node_id") or "").strip()
 
     if not transform or not value or not source_node_id:
         return jsonify({"error": "transform, value, and source_node_id are required"}), 400
@@ -2502,7 +2580,7 @@ def graph_pivot_route():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": f"Graph pivot failed: {exc}"}), 500
+        return _internal_error("Graph pivot", exc)
 
     return jsonify({
         "status": "success",
@@ -2520,7 +2598,7 @@ def api_list_cases():
     """List saved investigation cases sorted by most recently updated."""
     status = request.args.get("status")
     query = request.args.get("q")
-    limit = int(request.args.get("limit", 50))
+    limit = parse_int_param(request.args.get("limit"), default=50, min_val=1, max_val=200)
     items = list_cases(data_db["graph_cases"], status=status, query=query, limit=limit)
     return jsonify({"cases": items}), 200
 
@@ -2529,7 +2607,7 @@ def api_list_cases():
 @require_auth
 def api_create_case():
     """Create and persist a new graph investigation case."""
-    payload = request.get_json() or {}
+    payload = _get_json_dict()
     try:
         doc = create_case(data_db["graph_cases"], payload)
     except ValueError as exc:
@@ -2551,7 +2629,7 @@ def api_get_case(case_id):
 @require_auth
 def api_update_case(case_id):
     """Update a saved case's metadata, notes, graph nodes/positions, edges, or trail."""
-    payload = request.get_json() or {}
+    payload = _get_json_dict()
     try:
         doc = update_case(data_db["graph_cases"], case_id, payload)
     except ValueError as exc:
@@ -2606,9 +2684,9 @@ def api_case_report(case_id):
 @require_auth
 def api_profiler_run():
     """Run an end-to-end Unified Target Profile (keyless + any configured API keys) & correlate."""
-    payload = request.get_json() or {}
-    target = (payload.get("target") or "").strip()
-    secondary_hint = (payload.get("secondary_hint") or "").strip()
+    payload = _get_json_dict()
+    target = str(payload.get("target") or "").strip()
+    secondary_hint = str(payload.get("secondary_hint") or "").strip()
     if not target:
         return jsonify({"error": "target is required"}), 400
     api_keys = get_saved_keys()
@@ -2638,7 +2716,7 @@ def api_profiler_run():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": f"Unified profile failed: {exc}"}), 500
+        return _internal_error("Unified profile", exc)
 
     try:
         data_db["unified_profiles"].insert_one(dict(profile))
@@ -2653,7 +2731,7 @@ def api_profiler_run():
 def api_profiler_list():
     """Search and list saved Unified Target Profiles."""
     q = (request.args.get("q") or "").strip().lower()
-    limit = min(max(int(request.args.get("limit", 40)), 1), 100)
+    limit = parse_int_param(request.args.get("limit"), default=40, min_val=1, max_val=100)
     proj = {
         "_id": 0,
         "id": 1,
@@ -2708,7 +2786,7 @@ def api_profiler_update(profile_id):
     doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
     if not doc:
         return jsonify({"error": "Profile not found"}), 404
-    payload = request.get_json() or {}
+    payload = _get_json_dict()
     api_keys = get_saved_keys()
     try:
         updated = apply_profile_updates(
@@ -2745,8 +2823,8 @@ def api_profiler_enrich(profile_id):
     doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
     if not doc:
         return jsonify({"error": "Profile not found"}), 404
-    payload = request.get_json() or {}
-    clue = (payload.get("clue") or payload.get("target") or "").strip()
+    payload = _get_json_dict()
+    clue = str(payload.get("clue") or payload.get("target") or "").strip()
     if not clue:
         return jsonify({"error": "clue is required"}), 400
 
@@ -2758,7 +2836,7 @@ def api_profiler_enrich(profile_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": f"Profile enrichment failed: {exc}"}), 500
+        return _internal_error("Profile enrichment", exc)
 
     data_db["unified_profiles"].replace_one({"id": profile_id}, dict(updated))
 
@@ -2890,8 +2968,8 @@ def api_ai_models():
 @require_auth
 def api_ai_test():
     """Verify the active AI provider/model with a tiny live completion."""
-    payload = request.get_json() or {}
-    model = (payload.get("model") or "").strip() or None
+    payload = _get_json_dict()
+    model = str(payload.get("model") or "").strip() or None
     keys = get_saved_keys()
     try:
         res = call_llm(
@@ -2911,19 +2989,19 @@ def api_ai_test():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 502
+        return _internal_error("AI provider test", exc, status=502)
 
 
 @app.route("/api/graph/ai-analyze", methods=["POST"])
 @require_auth
 def api_graph_ai_analyze():
     """Run AI Graph Analyst (Gemini, Claude, GPT, DeepSeek via OpenRouter or direct key) on the active graph."""
-    payload = request.get_json() or {}
-    nodes = payload.get("nodes") or []
-    edges = payload.get("edges") or []
+    payload = _get_json_dict()
+    nodes = payload.get("nodes") if isinstance(payload.get("nodes"), list) else []
+    edges = payload.get("edges") if isinstance(payload.get("edges"), list) else []
     case_title = str(payload.get("case_title") or "")
     notes = str(payload.get("notes") or "")
-    model = (payload.get("model") or "").strip() or None
+    model = str(payload.get("model") or "").strip() or None
     keys = get_saved_keys()
     try:
         analysis = analyze_graph_with_ai(
@@ -2938,7 +3016,7 @@ def api_graph_ai_analyze():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        return jsonify({"error": f"AI graph analysis failed: {exc}"}), 502
+        return _internal_error("AI graph analysis", exc, status=502)
 
 
 @app.route("/api/profiler/profiles/<profile_id>/ai-analyze", methods=["POST"])
@@ -2948,8 +3026,8 @@ def api_profiler_ai_analyze(profile_id):
     doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
     if not doc:
         return jsonify({"error": "Profile not found"}), 404
-    payload = request.get_json() or {}
-    model = (payload.get("model") or "").strip() or None
+    payload = _get_json_dict()
+    model = str(payload.get("model") or "").strip() or None
     keys = get_saved_keys()
     try:
         res = analyze_profile_with_ai(
@@ -2970,7 +3048,7 @@ def api_profiler_ai_analyze(profile_id):
         data_db["unified_profiles"].replace_one({"id": profile_id}, dict(updated))
         return jsonify({"status": "success", "profile": updated, "ai": res}), 200
     except Exception as exc:
-        return jsonify({"error": f"AI profile analysis failed: {exc}"}), 502
+        return _internal_error("AI profile analysis", exc, status=502)
 
 
 @app.route("/api/health", methods=["GET"])
