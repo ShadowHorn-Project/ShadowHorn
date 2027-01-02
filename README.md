@@ -104,29 +104,9 @@ shadowhorn scan CVE-2021-44228 --json
 shadowhorn profile torvalds --hint kernel.org --open
 ```
 
-Example live terminal output:
-```text
-  ███████╗██╗  ██╗  SHADOWHORN v1.3.0
-  ██╔════╝██║  ██║  OSINT · Attack-Surface Recon · Cyber Threat Intel
-  ███████╗███████║  Target: torvalds  │  Mode: USERNAME
-  ╚══════╝╚═╝  ╚═╝  github.com/ShadowHorn-Project/ShadowHorn
-  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  HIT  SRC   CONF  PLATFORM              CATEGORY      PROFILE URL
-  ────────────────────────────────────────────────────────────────────────────────────────
-  [+]  API   HIGH  GitHub                Developer     https://github.com/torvalds  · Linus Torvalds · Portland, OR
-  [+]  API   HIGH  DockerHub             Packages      https://hub.docker.com/u/torvalds
-  [+]  API   HIGH  Keybase               Security      https://keybase.io/torvalds
-  [+]  HTML  HIGH  PyPI                  Packages      https://pypi.org/user/torvalds/
-
-  ┌─ Correlated Intelligence & Entity Graph ──────────────────────────────────────────────
-  │ Found         42 found / 454 sites (high-confidence: 37) in 28.4s
-  │ Correlation   [MEDIUM] (38/100)  │  64 nodes · 63 relationships
-  │ Emails        torvalds@linux-foundation.org
-  │ Domains       kernel.org
-  │ Profile UI    http://127.0.0.1:8080/profiler?id=prof_8a4c1d9e2b
-  │ Tree Graph    http://127.0.0.1:8080/node-visualization?case=case_5f10c3e7a1
-  └───────────────────────────────────────────────────────────────────────────────────────
-```
+<div align="center">
+  <img src="src/assets/README_imgs/cli-demo.png" alt="ShadowHorn CLI live streaming OSINT and correlation output on Kali Linux" width="90%" />
+</div>
 
 ---
 
