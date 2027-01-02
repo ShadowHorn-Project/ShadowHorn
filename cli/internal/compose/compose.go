@@ -270,15 +270,28 @@ func (c *Client) Restart(ctx context.Context, cfg *config.Config) error {
 	return c.stream(ctx, workDir, bin, args...)
 }
 
+// ValidLogService reports whether service is empty (all services) or a known ShadowHorn service.
+func ValidLogService(service string) bool {
+	switch service {
+	case "", "backend", "frontend", "mongo":
+		return true
+	default:
+		return false
+	}
+}
+
 // Logs streams or prints logs for all services or one specific service.
 func (c *Client) Logs(ctx context.Context, cfg *config.Config, service string, follow bool, tail int) error {
+	if !ValidLogService(service) {
+		return fmt.Errorf("unknown service %q (valid services: backend, frontend, mongo)", service)
+	}
 	useSource := cfg.SourceDir != ""
 	extra := []string{"logs", fmt.Sprintf("--tail=%d", tail)}
 	if follow {
 		extra = append(extra, "-f")
 	}
 	if service != "" {
-		extra = append(extra, service)
+		extra = append(extra, "--", service)
 	}
 	bin, args, workDir, err := c.composeCmd(cfg, useSource, extra...)
 	if err != nil {
@@ -333,21 +346,26 @@ func ParsePsJSON(raw string) ([]ServiceStatus, error) {
 }
 
 // ResetPasswordInBackend safely updates the user's password inside the running
-// backend container using environment variables (never interpolating secrets into code).
+// backend container by passing credentials over stdin (never argv or -e flags).
 func (c *Client) ResetPasswordInBackend(ctx context.Context, cfg *config.Config, username, newPassword string) error {
 	useSource := cfg.SourceDir != ""
+	payload, err := json.Marshal(map[string]string{
+		"user": username,
+		"pass": newPassword,
+	})
+	if err != nil {
+		return err
+	}
 	bin, args, workDir, err := c.composeCmd(cfg, useSource,
 		"exec", "-T",
-		"-e", "SH_RESET_USER="+username,
-		"-e", "SH_RESET_PASS="+newPassword,
 		"backend",
 		"python", "-c",
-		"import os, auth; auth.reset_user_password(os.environ['SH_RESET_USER'], os.environ['SH_RESET_PASS'], must_change=True)",
+		"import json, sys, auth; d = json.load(sys.stdin); auth.reset_user_password(d['user'], d['pass'], must_change=True)",
 	)
 	if err != nil {
 		return err
 	}
-	if out, err := c.capture(ctx, workDir, bin, args...); err != nil {
+	if out, err := c.captureWithInput(ctx, workDir, bytes.NewReader(payload), bin, args...); err != nil {
 		if strings.TrimSpace(out) != "" {
 			return fmt.Errorf("reset password in backend: %w (%s)", err, strings.TrimSpace(out))
 		}
@@ -424,9 +442,16 @@ func (c *Client) stream(ctx context.Context, workDir, name string, args ...strin
 }
 
 func (c *Client) capture(ctx context.Context, workDir, name string, args ...string) (string, error) {
+	return c.captureWithInput(ctx, workDir, nil, name, args...)
+}
+
+func (c *Client) captureWithInput(ctx context.Context, workDir string, in io.Reader, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if workDir != "" {
 		cmd.Dir = workDir
+	}
+	if in != nil {
+		cmd.Stdin = in
 	}
 	var buf bytes.Buffer
 	cmd.Stdout = &buf

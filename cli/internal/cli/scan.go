@@ -24,7 +24,50 @@ var (
 	hashRe   = regexp.MustCompile(`(?i)^([0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$`)
 	ipv4Re   = regexp.MustCompile(`^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$`)
 	domainRe = regexp.MustCompile(`^(?i)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	// Strip ANSI CSI, OSC, and other terminal escape sequences from untrusted remote OSINT fields.
+	ansiEscRe = regexp.MustCompile(`\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])`)
 )
+
+// sanitizeTerm strips terminal escape sequences (CSI/OSC) and C0/C1 control characters
+// from untrusted remote OSINT strings before rendering to stdout/stderr.
+func sanitizeTerm(s string) string {
+	if s == "" {
+		return ""
+	}
+	cleaned := ansiEscRe.ReplaceAllString(s, "")
+	var b strings.Builder
+	b.Grow(len(cleaned))
+	for _, r := range cleaned {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// isLocalDeploymentURL reports whether rawURL points to a local loopback or configured local bind host.
+func isLocalDeploymentURL(rawURL string, cfg *config.Config) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		return true
+	}
+	if cfg != nil && cfg.BindAddress != "" {
+		bind := strings.ToLower(strings.TrimSpace(cfg.BindAddress))
+		if bind != "0.0.0.0" && bind != "::" && host == bind {
+			return true
+		}
+	}
+	return false
+}
 
 func refangCLI(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -207,6 +250,13 @@ func (a *App) cmdLogin(ctx context.Context, args []string) error {
 		return fmt.Errorf("account %q must change its initial password first at %s/login", user, baseURL)
 	}
 
+	if !isLocalDeploymentURL(baseURL, cfg) {
+		fmt.Fprintf(a.Out, "  Authenticated as %q at remote ShadowHorn %s.\n", user, baseURL)
+		fmt.Fprintf(a.Out, "  Note: local %s was NOT modified for a remote host.\n", config.ConfigPath(a.HomeDir))
+		fmt.Fprintf(a.Out, "  Export SHADOWHORN_URL=%q and SHADOWHORN_TOKEN=<jwt> (or pass --token) for remote CLI commands.\n", baseURL)
+		return nil
+	}
+
 	if cfg == nil {
 		var genErr error
 		cfg, genErr = config.NewDefault()
@@ -242,6 +292,7 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 		return client, uiBaseURL, nil
 	}
 
+	localTarget := isLocalDeploymentURL(baseURL, cfg)
 	explicitPass := flagPass != "" || os.Getenv("SHADOWHORN_PASS") != ""
 	user := strings.TrimSpace(flagUser)
 	if user == "" {
@@ -251,17 +302,26 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 	if pass == "" {
 		pass = os.Getenv("SHADOWHORN_PASS")
 	}
-	if user == "" && cfg != nil {
-		user = cfg.Username
-	}
-	if pass == "" && cfg != nil {
-		pass = cfg.InitialPassword
-	}
-	if user == "" {
-		user = config.DefaultUsername
-	}
-	if pass == "" {
-		pass = "ShadowHorn@2026"
+	if localTarget {
+		if user == "" && cfg != nil {
+			user = cfg.Username
+		}
+		if pass == "" && cfg != nil {
+			pass = cfg.InitialPassword
+		}
+		if user == "" {
+			user = config.DefaultUsername
+		}
+		if pass == "" {
+			pass = "ShadowHorn@2026"
+		}
+	} else {
+		if user == "" {
+			user = config.DefaultUsername
+		}
+		if pass == "" {
+			return nil, uiBaseURL, fmt.Errorf("refusing to send local credentials to remote URL %s: pass --token / SHADOWHORN_TOKEN or --user/--pass", baseURL)
+		}
 	}
 
 	tok, mustChange, statusCode, err := tryLogin(ctx, client, baseURL, user, pass)
@@ -278,15 +338,15 @@ func (a *App) newAuthenticatedClient(ctx context.Context, flagURL, flagUser, fla
 	}
 
 	// If saved config password is stale (e.g. user changed it in the Web UI),
-	// prompt once interactively, verify, save to config.json, and continue!
-	if statusCode == http.StatusUnauthorized && !explicitPass && a.In != nil {
+	// prompt once interactively, verify, save to config.json (local targets only), and continue!
+	if statusCode == http.StatusUnauthorized && localTarget && !explicitPass && a.In != nil {
 		fmt.Fprintf(a.Err, "  Saved CLI password is out of sync with the Web UI at %s.\n", baseURL)
 		reader := bufio.NewReader(a.In)
 		entered := prompt(a.Err, reader, fmt.Sprintf("  Enter current password for %q (will be saved for CLI): ", user))
 		if entered != "" {
 			tok, mustChange, statusCode, err = tryLogin(ctx, client, baseURL, user, entered)
 			if err != nil {
-				return nil, baseURL, err
+				return nil, uiBaseURL, err
 			}
 			if statusCode == http.StatusOK && tok != "" && !mustChange {
 				a.persistSyncedCredentials(cfg, user, entered)
@@ -449,7 +509,7 @@ func formatHitMetaHint(m map[string]any, username string) string {
 	userLow := strings.ToLower(strings.TrimSpace(username))
 
 	var parts []string
-	if name := strings.TrimSpace(fmt.Sprint(meta["display_name"])); name != "" && name != "<nil>" {
+	if name := sanitizeTerm(strings.TrimSpace(fmt.Sprint(meta["display_name"]))); name != "" && name != "<nil>" {
 		low := strings.ToLower(name)
 		// Drop noisy boilerplate titles like "torvalds - Twitch" or "Disqus Profile - torvalds"
 		noisy := low == userLow ||
@@ -462,7 +522,7 @@ func formatHitMetaHint(m map[string]any, username string) string {
 			parts = append(parts, padRight(name, 24))
 		}
 	}
-	if loc := strings.TrimSpace(fmt.Sprint(meta["location"])); loc != "" && loc != "<nil>" {
+	if loc := sanitizeTerm(strings.TrimSpace(fmt.Sprint(meta["location"]))); loc != "" && loc != "<nil>" {
 		parts = append(parts, strings.TrimSpace(padRight(loc, 20)))
 	}
 	if len(parts) == 0 {
@@ -481,11 +541,11 @@ func formatHitMetaHint(m map[string]any, username string) string {
 }
 
 func printUsernameHitLine(out io.Writer, st ansiStyle, m map[string]any, username string) {
-	ver := fmt.Sprint(m["verification"])
-	conf := fmt.Sprint(m["confidence"])
-	sitePad := padRight(fmt.Sprint(m["site"]), 20)
-	catPad := padRight(fmt.Sprint(m["category"]), 12)
-	profileURL := fmt.Sprint(m["url"])
+	ver := sanitizeTerm(fmt.Sprint(m["verification"]))
+	conf := sanitizeTerm(fmt.Sprint(m["confidence"]))
+	sitePad := padRight(sanitizeTerm(fmt.Sprint(m["site"])), 20)
+	catPad := padRight(sanitizeTerm(fmt.Sprint(m["category"])), 12)
+	profileURL := sanitizeTerm(fmt.Sprint(m["url"]))
 	hint := formatHitMetaHint(m, username)
 
 	fmt.Fprintf(out, "  %s  %s  %s  %s  %s  %s%s\n",
@@ -705,7 +765,7 @@ func (a *App) runUsernameScan(ctx context.Context, c *apiClient, baseURL, userna
 			printBoxedList(a.Out, st, "Locations", piv["locations"], st.white)
 		}
 		if brief, ok := correlatedProf["ai_assessment"].(string); ok && strings.TrimSpace(brief) != "" {
-			fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldMagenta(padRight("AI Brief", 12)), truncateStr(strings.TrimSpace(brief), 120))
+			fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldMagenta(padRight("AI Brief", 12)), truncateStr(sanitizeTerm(strings.TrimSpace(brief)), 120))
 		}
 		if profileURL != "" {
 			fmt.Fprintf(a.Out, "  %s %s  %s\n", st.dim("│"), st.boldCyan(padRight("Profile UI", 12)), st.underline(profileURL))
@@ -920,8 +980,8 @@ func (a *App) runProfileScan(ctx context.Context, c *apiClient, baseURL, target,
 	printStyledList(a.Out, st, "CVEs       ", ent["cves"], st.boldRed)
 
 	if brief, ok := prof["ai_assessment"].(string); ok && strings.TrimSpace(brief) != "" {
-		fmt.Fprintf(a.Out, "\n  %s %s\n", st.boldMagenta("AI Brief"), st.gray(fmt.Sprintf("(%v):", prof["ai_model_used"])))
-		fmt.Fprintf(a.Out, "  %s\n", strings.TrimSpace(brief))
+		fmt.Fprintf(a.Out, "\n  %s %s\n", st.boldMagenta("AI Brief"), st.gray(fmt.Sprintf("(%s):", sanitizeTerm(fmt.Sprint(prof["ai_model_used"])))))
+		fmt.Fprintf(a.Out, "  %s\n", sanitizeTerm(strings.TrimSpace(brief)))
 	}
 
 	profileURL := fmt.Sprintf("%s/profiler?id=%s", baseURL, url.QueryEscape(pid))
@@ -969,7 +1029,7 @@ func printBoxedList(out io.Writer, st ansiStyle, label string, raw any, valColor
 	}
 	parts := make([]string, 0, limit)
 	for i := 0; i < limit; i++ {
-		parts = append(parts, valColor(fmt.Sprint(items[i])))
+		parts = append(parts, valColor(sanitizeTerm(fmt.Sprint(items[i]))))
 	}
 	suffix := ""
 	if len(items) > limit {
@@ -989,7 +1049,7 @@ func printStyledList(out io.Writer, st ansiStyle, label string, raw any, valColo
 	}
 	parts := make([]string, 0, limit)
 	for i := 0; i < limit; i++ {
-		parts = append(parts, valColor(fmt.Sprint(items[i])))
+		parts = append(parts, valColor(sanitizeTerm(fmt.Sprint(items[i]))))
 	}
 	suffix := ""
 	if len(items) > limit {

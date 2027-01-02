@@ -188,14 +188,17 @@ func (c *Config) Validate() error {
 	if c.Timeout < 30 || c.Timeout > 3600 {
 		return fmt.Errorf("invalid timeout %d (must be 30-3600 seconds)", c.Timeout)
 	}
-	if strings.TrimSpace(c.Username) == "" {
-		return errors.New("username cannot be empty")
+	if strings.TrimSpace(c.Username) == "" || strings.ContainsAny(c.Username, "\r\n\x00") {
+		return errors.New("username cannot be empty or contain control characters")
 	}
-	if strings.ContainsAny(c.InitialPassword, "\r\n") {
-		return errors.New("initial_password cannot contain newline characters")
+	if strings.ContainsAny(c.InitialPassword, "\r\n\x00") {
+		return errors.New("initial_password cannot contain control characters")
 	}
-	if len(c.JWTSecret) < 32 {
-		return errors.New("jwt_secret must be at least 32 characters")
+	if len(c.JWTSecret) < 32 || strings.ContainsAny(c.JWTSecret, "\r\n\x00") {
+		return errors.New("jwt_secret must be at least 32 characters without control characters")
+	}
+	if strings.ContainsAny(c.SourceDir, "\r\n\x00") {
+		return errors.New("source_dir cannot contain control characters")
 	}
 	return nil
 }
@@ -275,16 +278,33 @@ func Save(dir string, cfg *Config) error {
 	return writeFileAtomic(EnvPath(dir), []byte(cfg.RenderEnv()), 0o600)
 }
 
+// formatEnvValue safely quotes values for Docker Compose .env files so special
+// characters ($, #, spaces, quotes) are preserved literally and cannot inject lines.
+func formatEnvValue(v string) string {
+	if v == "" {
+		return ""
+	}
+	if !strings.ContainsAny(v, " \t#$\"'\\") {
+		return v
+	}
+	if !strings.ContainsRune(v, '\'') {
+		return "'" + v + "'"
+	}
+	// Fallback to double quotes with \, ", and $ escaped for Compose .env parsing.
+	repl := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `$$`)
+	return `"` + repl.Replace(v) + `"`
+}
+
 // RenderEnv serializes the config to Docker Compose .env format.
 func (c *Config) RenderEnv() string {
 	var b strings.Builder
 	b.WriteString("# Managed by the shadowhorn CLI. Edit via `shadowhorn config set`.\n")
 	fmt.Fprintf(&b, "SHADOWHORN_PORT=%d\n", c.Port)
 	fmt.Fprintf(&b, "SHADOWHORN_API_PORT=%d\n", c.APIPort)
-	fmt.Fprintf(&b, "SHADOWHORN_BIND=%s\n", c.BindAddress)
-	fmt.Fprintf(&b, "SHADOWHORN_IMAGE_TAG=%s\n", c.ImageTag)
-	fmt.Fprintf(&b, "JWT_SECRET=%s\n", c.JWTSecret)
-	fmt.Fprintf(&b, "SHADOWHORN_INIT_PASSWORD=%s\n", c.InitialPassword)
+	fmt.Fprintf(&b, "SHADOWHORN_BIND=%s\n", formatEnvValue(c.BindAddress))
+	fmt.Fprintf(&b, "SHADOWHORN_IMAGE_TAG=%s\n", formatEnvValue(c.ImageTag))
+	fmt.Fprintf(&b, "JWT_SECRET=%s\n", formatEnvValue(c.JWTSecret))
+	fmt.Fprintf(&b, "SHADOWHORN_INIT_PASSWORD=%s\n", formatEnvValue(c.InitialPassword))
 	fmt.Fprintf(&b, "GUNICORN_WORKERS=%d\n", c.Workers)
 	fmt.Fprintf(&b, "GUNICORN_TIMEOUT=%d\n", c.Timeout)
 	fmt.Fprintf(&b, "INSTALL_LOCAL_AI=%s\n", strconv.FormatBool(c.LocalAI))

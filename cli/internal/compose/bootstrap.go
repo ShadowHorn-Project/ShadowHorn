@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -214,22 +215,27 @@ func (c *Client) StartDockerDaemon(ctx context.Context) error {
 	return errors.New("could not start docker service automatically; run `sudo systemctl start docker`")
 }
 
-// AddCurrentUserToDockerGroup adds $USER to the docker group on Linux so future
-// shells can run Docker without sudo, and enables session-scoped sudo if needed.
+// AddCurrentUserToDockerGroup adds the current UID's OS account to the docker
+// group on Linux so future shells can run Docker without sudo, and enables
+// session-scoped sudo if needed.
 func (c *Client) AddCurrentUserToDockerGroup(ctx context.Context) error {
 	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
 		return nil
 	}
-	user := strings.TrimSpace(os.Getenv("USER"))
-	if user == "" {
+	u, err := user.Current()
+	if err != nil || u == nil {
 		return nil
 	}
+	username := strings.TrimSpace(u.Username)
+	if username == "" || strings.HasPrefix(username, "-") || strings.ContainsAny(username, " \t\r\n:") {
+		return fmt.Errorf("refusing to pass unsafe username %q to usermod", username)
+	}
 	prefix := sudoPrefix()
-	if err := c.runPrivileged(ctx, prefix, "usermod", "-aG", "docker", user); err != nil {
+	if err := c.runPrivileged(ctx, prefix, "usermod", "-aG", "docker", "--", username); err != nil {
 		return err
 	}
 	c.EnableSudoFallback()
-	fmt.Fprintf(c.Stdout, "  Added %q to the docker group (using sudo for this session; future shells won't need it).\n", user)
+	fmt.Fprintf(c.Stdout, "  Added %q to the docker group (using sudo for this session; future shells won't need it).\n", username)
 	return nil
 }
 

@@ -70,8 +70,8 @@ func TestSaveLoadAndRenderEnv(t *testing.T) {
 		"SHADOWHORN_PORT=8080",
 		"SHADOWHORN_API_PORT=5000",
 		"SHADOWHORN_BIND=127.0.0.1",
-		"JWT_SECRET=" + cfg.JWTSecret,
-		"SHADOWHORN_INIT_PASSWORD=" + cfg.InitialPassword,
+		"JWT_SECRET=" + formatEnvValue(cfg.JWTSecret),
+		"SHADOWHORN_INIT_PASSWORD=" + formatEnvValue(cfg.InitialPassword),
 	} {
 		if !strings.Contains(env, want) {
 			t.Errorf("RenderEnv missing %q in:\n%s", want, env)
@@ -136,5 +136,16 @@ func TestConfigSetAndValidation(t *testing.T) {
 	cfg2.InitialPassword = "bad\nline"
 	if err := cfg2.Validate(); err == nil {
 		t.Fatal("expected newline in initial_password to fail Validate()")
+	}
+	cfg2.InitialPassword = "safe#pass$1"
+	if err := cfg2.Validate(); err != nil {
+		t.Fatalf("unexpected validation failure: %v", err)
+	}
+	if !strings.Contains(cfg2.RenderEnv(), "SHADOWHORN_INIT_PASSWORD='safe#pass$1'") {
+		t.Fatalf("expected special password to be single-quoted in .env, got:\n%s", cfg2.RenderEnv())
+	}
+	cfg2.JWTSecret = strings.Repeat("a", 32) + "\nINJECTED=1"
+	if err := cfg2.Validate(); err == nil {
+		t.Fatal("expected newline in jwt_secret to fail Validate()")
 	}
 }
