@@ -94,11 +94,19 @@ const UnifiedProfiler = () => {
     setCollapsedIds(new Set());
   }, []);
 
+  const searchAbortRef = useRef(null);
+  const searchDebounceRef = useRef(null);
+
   const loadProfilesList = useCallback((q = "") => {
+    if (searchAbortRef.current) searchAbortRef.current.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
-    authFetch(`/api/profiler/profiles${qs}`)
+    authFetch(`/api/profiler/profiles${qs}`, { signal: controller.signal })
       .then((r) => r.json())
-      .then((d) => setSavedProfiles(d.profiles || []))
+      .then((d) => {
+        if (!controller.signal.aborted) setSavedProfiles(d.profiles || []);
+      })
       .catch(() => {});
   }, []);
 
@@ -113,6 +121,8 @@ const UnifiedProfiler = () => {
           setActiveProfile(data.profile);
           syncDraftsFromProfile(data.profile);
           setSearchParams({ id }, { replace: true });
+        } else {
+          setError(data.error || `Profile "${id}" was not found (HTTP ${res.status}).`);
         }
       } catch {
         setError("Failed to load saved profile");
@@ -347,15 +357,20 @@ const UnifiedProfiler = () => {
   const openHtmlDossier = async () => {
     if (!activeProfile) return;
     try {
-      const res = await authFetch(`/api/profiler/profiles/${encodeURIComponent(activeProfile.id)}/report`);
-      if (!res.ok) return;
+      const res = await authFetch(
+        `/api/profiler/profiles/${encodeURIComponent(activeProfile.id)}/report?theme=${encodeURIComponent(theme || "dark")}`
+      );
+      if (!res.ok) {
+        setError("Could not generate HTML dossier.");
+        return;
+      }
       const htmlText = await res.text();
       const blob = new Blob([htmlText], { type: "text/html;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank", "noopener,noreferrer");
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch {
-      // ignore
+      setError("Failed to open HTML dossier.");
     }
   };
 
@@ -637,8 +652,10 @@ const UnifiedProfiler = () => {
                   type="text"
                   value={listSearch}
                   onChange={(e) => {
-                    setListSearch(e.target.value);
-                    loadProfilesList(e.target.value);
+                    const val = e.target.value;
+                    setListSearch(val);
+                    clearTimeout(searchDebounceRef.current);
+                    searchDebounceRef.current = setTimeout(() => loadProfilesList(val), 250);
                   }}
                   placeholder="Search..."
                   className={`h-7 px-2 rounded-md border text-[12px] w-32 focus:outline-none ${inputCls}`}

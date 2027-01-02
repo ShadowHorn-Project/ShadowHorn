@@ -14,6 +14,7 @@ const MODES = [
 
 const DataCorrelation = () => {
   const [mergedProfile, setMergedProfile] = useState(null);
+  const [resultMeta, setResultMeta] = useState({ identifier: "", mode: "" });
   const [correlationMode, setCorrelationMode] = useState("fast");
   const [customPrompt, setCustomPrompt] = useState("");
   const [existingIdentifier, setExistingIdentifier] = useState("");
@@ -27,7 +28,6 @@ const DataCorrelation = () => {
   const [deepCleanProgress, setDeepCleanProgress] = useState([]);
   const [deepCleanAbortController, setDeepCleanAbortController] = useState(null);
   const [overwriteModal, setOverwriteModal] = useState({ show: false, identifier: "", existing_collected_at: null, payload: null });
-  const [fallbackModal, setFallbackModal] = useState({ show: false, identifier: "", reason: "", payload: null });
   const [copied, setCopied] = useState(false);
   const { theme } = useContext(ThemeContext);
   const isDark = theme === "dark";
@@ -114,12 +114,16 @@ const DataCorrelation = () => {
 
       if (data?.status === "success" && data.result) {
         setMergedProfile(data.result);
+        setResultMeta({ identifier, mode: correlationMode });
       } else if (data?.status === "error") {
         setMergedProfile(data);
+        setResultMeta({ identifier, mode: correlationMode });
       } else if (data?.error) {
         setMergedProfile({ error: data.error });
+        setResultMeta({ identifier, mode: correlationMode });
       } else if (data?.result) {
         setMergedProfile(data.result);
+        setResultMeta({ identifier, mode: correlationMode });
       } else {
         setMergedProfile({ error: "Unknown response from server." });
       }
@@ -144,6 +148,7 @@ const DataCorrelation = () => {
         body: JSON.stringify(body),
       });
       const data = await response.json();
+      setResultMeta({ identifier: body.identifier || "", mode: body.mode || correlationMode });
       if (data?.status === "success" && data.result) setMergedProfile(data.result);
       else if (data?.status === "error") setMergedProfile(data);
       else if (data?.error) setMergedProfile({ error: data.error });
@@ -160,32 +165,6 @@ const DataCorrelation = () => {
     setOverwriteModal({ show: false, identifier: "", existing_collected_at: null, payload: null });
     setMergedProfile({ info: "Correlation cancelled; existing record retained." });
     setIsProcessing(false);
-  };
-
-  const confirmFallbackToLocal = async () => {
-    if (!fallbackModal.payload) {
-      setFallbackModal({ show: false, identifier: "", reason: "", payload: null });
-      return;
-    }
-    const body = { ...fallbackModal.payload, backend: "local_flan" };
-    setFallbackModal({ show: false, identifier: "", reason: "", payload: null });
-    setIsProcessing(true);
-    try {
-      const response = await authFetch("/api/run-correlation", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      if (data?.status === "success" && data.result) setMergedProfile(data.result);
-      else if (data?.status === "error") setMergedProfile(data);
-      else if (data?.error) setMergedProfile({ error: data.error });
-      else setMergedProfile({ error: "Unknown response from server." });
-    } catch {
-      setMergedProfile({ error: "Server error — check backend." });
-    } finally {
-      setIsProcessing(false);
-    }
   };
 
   const handleCancelDeepClean = () => {
@@ -257,6 +236,7 @@ const DataCorrelation = () => {
               ]);
             } else if (data.status === "success") {
               setMergedProfile(data.result);
+              setResultMeta({ identifier, mode: "deep_clean" });
               setDeepCleanProgress((prev) => [
                 ...prev,
                 { step: "complete", platform: "", status: "Deep clean correlation complete.", timestamp: new Date().toISOString() },
@@ -501,7 +481,8 @@ const DataCorrelation = () => {
               <div className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 ${borderCls}`}>
                 <div className="flex items-center gap-2.5">
                   <h2 className="text-[13px] font-semibold">
-                    Correlation Result ({correlationMode === "deep_clean" ? "DEEP CLEAN" : correlationMode.toUpperCase()})
+                    Correlation Result ({(resultMeta.mode || correlationMode) === "deep_clean" ? "DEEP CLEAN" : (resultMeta.mode || correlationMode).toUpperCase()}
+                    {resultMeta.identifier ? ` · ${resultMeta.identifier}` : ""})
                   </h2>
                   {typeof mergedProfile === "object" && mergedProfile.backend_used && (
                     <span className={`px-2 py-0.5 rounded border text-[10.5px] font-mono ${borderCls} ${mutedCls}`}>
@@ -528,7 +509,7 @@ const DataCorrelation = () => {
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement("a");
                       a.href = url;
-                      a.download = `${existingIdentifier || "correlation"}_${correlationMode}_${Date.now()}.json`;
+                      a.download = `${resultMeta.identifier || existingIdentifier || "correlation"}_${resultMeta.mode || correlationMode}_${Date.now()}.json`;
                       a.click();
                       URL.revokeObjectURL(url);
                     }}
@@ -539,7 +520,7 @@ const DataCorrelation = () => {
                 </div>
               </div>
 
-              {correlationMode === "deep_clean" && mergedProfile._deep_clean_meta && (
+              {(resultMeta.mode || correlationMode) === "deep_clean" && mergedProfile._deep_clean_meta && (
                 <div className={`px-4 py-2 border-b text-[11.5px] font-mono ${borderCls} ${mutedCls}`}>
                   Platforms processed: {mergedProfile._deep_clean_meta.platforms_processed?.join(", ") || "N/A"} · Cleaned:{" "}
                   {mergedProfile._deep_clean_meta.platforms_cleaned}
@@ -595,32 +576,6 @@ const DataCorrelation = () => {
                   className={`h-8 px-3.5 rounded-md text-[12px] font-medium cursor-pointer ${primaryBtnCls}`}
                 >
                   Overwrite
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Fallback Modal */}
-        {fallbackModal.show && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-            <div className="app-surface rounded-lg p-5 max-w-sm w-full space-y-4">
-              <h3 className="text-[14px] font-semibold">OpenRouter Unavailable</h3>
-              <p className={`text-[12.5px] leading-relaxed ${mutedCls}`}>
-                {fallbackModal.reason || "OpenRouter failed for this request."} Switch to the local FLAN engine instead?
-              </p>
-              <div className="flex justify-end gap-2">
-                <button
-                  onClick={() => setFallbackModal({ show: false, identifier: "", reason: "", payload: null })}
-                  className={`h-8 px-3 rounded-md border text-[12px] cursor-pointer ${secondaryBtnCls}`}
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={confirmFallbackToLocal}
-                  className={`h-8 px-3.5 rounded-md text-[12px] font-medium cursor-pointer ${primaryBtnCls}`}
-                >
-                  Use Local Engine
                 </button>
               </div>
             </div>

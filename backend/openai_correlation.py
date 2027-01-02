@@ -138,26 +138,26 @@ def _build_structured_from_flan(cleaned: str) -> Dict[str, Any]:
     return result
 
 
-def detect_backends(mongo_uri: str = "mongodb://localhost:27017/") -> Dict[str, Dict[str, bool]]:
-    """Return a simple capability map for available correlation backends.
+def detect_backends(mongo_uri: str = "mongodb://localhost:27017/") -> Dict[str, Dict[str, Any]]:
+    """Return a capability map for available correlation backends.
 
-    - local_flan: True when transformers/torch can be imported (weights may still need download).
+    - local_flan: Always available via the dependency-free rule-based engine,
+      with optional FLAN-T5 enhancement when transformers/torch are installed.
     - openrouter: True when an API key is available via env or MongoDB.
     """
-    # local_flan: check if dependencies are importable (do not force model download here)
-    local_ok = False
+    flan_ok = False
     try:
         import transformers  # noqa: F401
         import torch  # noqa: F401
-        local_ok = True
+        flan_ok = True
     except Exception:
-        local_ok = False
+        flan_ok = False
 
     # openrouter: check if we can obtain an API key
     remote_ok = bool(get_openrouter_key_from_db(mongo_uri=mongo_uri))
 
     return {
-        "local_flan": {"configured": local_ok},
+        "local_flan": {"configured": True, "mode": "flan_t5" if flan_ok else "rule_based"},
         "openrouter": {"configured": remote_ok},
     }
 

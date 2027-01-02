@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import html
+import re
 import uuid
 from typing import Any
 
@@ -128,6 +129,13 @@ def list_cases(
     filt: dict[str, Any] = {}
     if status and status.strip().lower() in VALID_STATUSES:
         filt["status"] = status.strip().lower()
+    if query and query.strip():
+        rx = {"$regex": re.escape(query.strip()[:120]), "$options": "i"}
+        filt["$or"] = [
+            {"title": rx},
+            {"description": rx},
+            {"tags": rx},
+        ]
 
     projection = {
         "_id": 0,
@@ -144,18 +152,7 @@ def list_cases(
         "updated_at": 1,
     }
     cursor = collection.find(filt, projection).sort("updated_at", -1).limit(min(max(limit, 1), 200))
-    items = list(cursor)
-
-    if query and query.strip():
-        needle = query.strip().lower()
-        items = [
-            c
-            for c in items
-            if needle in (c.get("title") or "").lower()
-            or needle in (c.get("description") or "").lower()
-            or any(needle in t for t in (c.get("tags") or []))
-        ]
-    return items
+    return list(cursor)
 
 
 def get_case(collection: Any, case_id: str) -> dict[str, Any] | None:

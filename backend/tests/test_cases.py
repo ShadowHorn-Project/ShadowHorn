@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import unittest
 
@@ -44,10 +45,29 @@ class _FakeCollection:
     def insert_one(self, doc):
         self.docs.append(dict(doc))
 
+    @staticmethod
+    def _matches(doc, filt):
+        for k, v in (filt or {}).items():
+            if k == "$or":
+                if not any(_FakeCollection._matches(doc, clause) for clause in v):
+                    return False
+            elif isinstance(v, dict) and "$regex" in v:
+                flags = re.IGNORECASE if "i" in str(v.get("$options", "")) else 0
+                pat = re.compile(v["$regex"], flags)
+                val = doc.get(k)
+                if isinstance(val, list):
+                    if not any(pat.search(str(item)) for item in val):
+                        return False
+                elif not pat.search(str(val or "")):
+                    return False
+            elif doc.get(k) != v:
+                return False
+        return True
+
     def find(self, filt, projection=None):
         matched = []
         for d in self.docs:
-            if all(d.get(k) == v for k, v in (filt or {}).items()):
+            if self._matches(d, filt):
                 if projection:
                     matched.append({k: d.get(k) for k, inc in projection.items() if inc})
                 else:
@@ -206,6 +226,18 @@ class TestPersistentCases(unittest.TestCase):
         self.assertEqual(synced["notes"], "Updated analyst note")
         self.assertEqual(synced["tags"], ["vip", "reviewed"])
         self.assertEqual(synced["nodes"][0]["position"], {"x": 50, "y": 60})
+
+    def test_list_cases_searches_before_limit(self):
+        # Insert 1 old matching case followed by 5 newer non-matching cases; limit=3 must still find the old match
+        old_case = create_case(self.col, {"title": "Needle Investigation Alpha"})
+        self.col.docs[-1]["updated_at"] = "2025-01-01T00:00:00Z"
+        for i in range(5):
+            create_case(self.col, {"title": f"Noise Case {i}"})
+            self.col.docs[-1]["updated_at"] = f"2026-01-0{i + 1}T00:00:00Z"
+
+        found = list_cases(self.col, query="Needle", limit=3)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["id"], old_case["id"])
 
 
 if __name__ == "__main__":

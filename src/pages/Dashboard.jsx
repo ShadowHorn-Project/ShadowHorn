@@ -79,15 +79,33 @@ const Dashboard = () => {
 
   const apiList = status?.apis
     ? [
+        { name: "OpenRouter", ok: status.apis.openRouter },
+        { name: "Gemini", ok: status.apis.gemini },
+        { name: "Claude", ok: status.apis.anthropic },
+        { name: "OpenAI", ok: status.apis.openai },
         { name: "GitHub", ok: status.apis.github },
         { name: "VirusTotal", ok: status.apis.virusTotal },
         { name: "Shodan", ok: status.apis.shodan },
-        { name: "OpenRouter", ok: status.apis.openRouter },
+        { name: "AbuseIPDB", ok: status.apis.abuseIPDB },
+        { name: "AlienVault OTX", ok: status.apis.alienVaultOTX },
+        { name: "abuse.ch", ok: status.apis.abuseCH },
         { name: "Twitter / X", ok: status.apis.twitter },
         { name: "BreachDirectory", ok: status.apis.breachDirectory },
       ]
     : [];
   const configuredApis = apiList.filter((a) => a.ok).length;
+
+  const reconTabForIdentifier = (ident) => {
+    const raw = String(ident || "").trim();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw)) return "email";
+    if (
+      /^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(raw) ||
+      /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(raw)
+    ) {
+      return "domain";
+    }
+    return "username";
+  };
 
   const filteredProfiles = (profiles?.profiles || []).filter((p) => {
     if (!profileFilter.trim()) return true;
@@ -481,7 +499,7 @@ const Dashboard = () => {
                   <h2 className="text-[14px] font-semibold">Collection Activity</h2>
                   <span className={`text-[11px] font-mono ${mutedCls}`}>Last 14 days</span>
                 </div>
-                <TrendSparkline typeKey="Correlation" isDark={isDark} />
+                <TrendSparkline typeKey="ALL" isDark={isDark} />
               </div>
 
               {/* Collections & Connectors */}
@@ -602,7 +620,11 @@ const Dashboard = () => {
                         </td>
                         <td className="py-2.5 px-4 text-right">
                           <button
-                            onClick={() => navigate(`/recon?tab=username&q=${encodeURIComponent(p.identifier)}`)}
+                            onClick={() =>
+                              navigate(
+                                `/recon?tab=${reconTabForIdentifier(p.identifier)}&q=${encodeURIComponent(p.identifier)}`
+                              )
+                            }
                             className={`text-[12px] font-medium cursor-pointer transition ${
                               isDark ? "text-zinc-400 hover:text-white" : "text-zinc-600 hover:text-zinc-950"
                             }`}
@@ -643,7 +665,7 @@ const Dashboard = () => {
   );
 };
 
-const TrendSparkline = ({ typeKey = "Correlation", isDark }) => {
+const TrendSparkline = ({ typeKey = "ALL", isDark }) => {
   const [trend, setTrend] = useState(null);
 
   useEffect(() => {
@@ -651,9 +673,17 @@ const TrendSparkline = ({ typeKey = "Correlation", isDark }) => {
       .then((res) => res.json())
       .then((data) => {
         if (data && data.dates && data.counts) {
+          let values;
+          if (typeKey === "ALL") {
+            values = data.dates.map((_, idx) =>
+              Object.values(data.counts).reduce((acc, arr) => acc + (Array.isArray(arr) ? Number(arr[idx] || 0) : 0), 0)
+            );
+          } else {
+            values = data.counts[typeKey] || Array(data.dates.length).fill(0);
+          }
           setTrend({
             labels: data.dates,
-            values: data.counts[typeKey] || Array(data.dates.length).fill(0),
+            values,
           });
         }
       })

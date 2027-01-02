@@ -148,6 +148,44 @@ class TestDosAndErrorHardening(unittest.TestCase):
             resp, code = self.app_mod.save_keys.__wrapped__()
             self.assertEqual(code, 400)
 
+    def test_profiles_and_list_identifiers_handle_mixed_timestamps_and_clean_handles(self):
+        class _MixedColl:
+            def __init__(self, docs):
+                self._docs = docs
+
+            def find(self, *args, **kwargs):
+                return list(self._docs)
+
+        mixed_docs = [
+            {
+                "identifier": "alice",
+                "collected_at": datetime.datetime(2026, 6, 1, 12, 0, 0),
+                "data": {
+                    "username": "alice_dev",
+                    "results": [
+                        {"title": "Some Long Search Snippet", "url": "https://example.com/page", "snippet": "snippet text", "platform": "Web"},
+                    ],
+                },
+            },
+            {"identifier": "bob", "collected_at": None, "data": {"handle": "bob_h"}},
+            {"identifier": "carol", "collected_at": "2026-07-01T00:00:00Z", "data": {}},
+        ]
+        with patch.object(self.app_mod, "collections", {"Search Engines": _MixedColl(mixed_docs)}):
+            with self.app_mod.app.test_request_context("/api/profiles"):
+                resp, code = self.app_mod.api_profiles.__wrapped__()
+                self.assertEqual(code, 200)
+                body = resp.get_json()
+                self.assertEqual(body["total"], 3)
+                alice = next(p for p in body["profiles"] if p["identifier"] == "alice")
+                self.assertIn("alice_dev", alice["usernames"])
+                self.assertNotIn("https://example.com/page", alice["usernames"])
+                self.assertNotIn("Some Long Search Snippet", alice["usernames"])
+
+            with self.app_mod.app.test_request_context("/api/list-identifiers"):
+                resp, code = self.app_mod.list_identifiers.__wrapped__()
+                self.assertEqual(code, 200)
+                self.assertEqual(len(resp.get_json()["identifiers"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

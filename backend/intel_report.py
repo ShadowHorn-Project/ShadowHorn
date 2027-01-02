@@ -122,42 +122,91 @@ def generate_intel_report(
     )
 
     status = detect_backends(mongo_uri=mongo_uri)
+    local_flan_ready = status.get("local_flan", {}).get("mode") == "flan_t5"
 
-    # Decide backend: prefer explicit hint if valid, else local_flan, else openrouter.
-    chosen: Optional[str] = None
-    if backend and backend != "auto" and status.get(backend, {}).get("configured"):
-        chosen = backend
-    elif status.get("local_flan", {}).get("configured"):
-        chosen = "local_flan"
-    elif status.get("openrouter", {}).get("configured"):
-        chosen = "openrouter"
+    # Load saved keys (supports OpenRouter, Gemini, Claude, and OpenAI via ai_engine)
+    api_keys: Dict[str, Any] = {}
+    try:
+        from db import get_mongo_client
+        from secret_store import decrypt_secret
+        from auth import get_jwt_secret
 
-    if not chosen:
-        return {"error": "No intelligence-report backend is configured (local FLAN or OpenRouter)"}
+        kdoc = get_mongo_client(mongo_uri)["settings_db"]["api_keys"].find_one() or {}
+        try:
+            master = get_jwt_secret()
+        except Exception:
+            master = ""
+        for k, v in kdoc.items():
+            if k == "_id":
+                continue
+            if isinstance(v, str) and v.startswith("enc:v1:") and master:
+                api_keys[k] = decrypt_secret(v, master)
+            elif isinstance(v, str):
+                api_keys[k] = v
+    except Exception:
+        api_keys = {}
 
-    # Local FLAN path
-    if chosen == "local_flan":
+    if not api_keys.get("openRouter"):
+        fallback_or = get_openrouter_key_from_db(mongo_uri=mongo_uri)
+        if fallback_or:
+            api_keys["openRouter"] = fallback_or
+
+    has_remote_ai = any(
+        (api_keys.get(k) or "").strip()
+        for k in ("openRouter", "gemini", "anthropic", "openai")
+    )
+
+    backend_pref = (backend or "auto").strip().lower()
+    try_local_first = backend_pref == "local_flan" or (backend_pref == "auto" and local_flan_ready)
+
+    # Local FLAN path (with clean fallback to remote AI in auto mode)
+    if try_local_first:
         try:
             text = _call_local_flan(prompt, max_new_tokens=768)
-            return {
-                "narrative": (text or "").strip(),
-                "backend_used": "local_flan",
-            }
+            if (text or "").strip():
+                return {
+                    "narrative": text.strip(),
+                    "backend_used": "local_flan",
+                }
         except Exception as e:
-            return {
-                "error": f"Local FLAN error while generating intelligence report: {e}",
-                "backend_used": "local_flan",
-            }
+            if backend_pref == "local_flan" or not has_remote_ai:
+                return {
+                    "error": f"Local FLAN error while generating intelligence report: {e}",
+                    "backend_used": "local_flan",
+                }
 
-    # OpenRouter / DeepSeek path
-    api_key = get_openrouter_key_from_db(mongo_uri=mongo_uri)
+    # Unified multi-provider AI path (honors configured aiModel + OpenRouter/Gemini/Claude/OpenAI with bounded timeout)
+    if has_remote_ai:
+        try:
+            from ai_engine import call_llm
+
+            ai_res = call_llm(
+                system_prompt=(
+                    "You are the ShadowHorn intelligence reporting assistant. "
+                    "Write a single cohesive 8-14 sentence prose briefing in English with no bullet points or markdown."
+                ),
+                user_prompt=prompt,
+                api_keys=api_keys,
+                max_tokens=900,
+                temperature=0.2,
+                timeout=60,
+            )
+            return {
+                "narrative": (ai_res.get("content") or "").strip(),
+                "backend_used": f"{ai_res.get('provider', 'ai')}:{ai_res.get('model', '')}",
+            }
+        except Exception:
+            pass
+
+    # Legacy OpenRouter direct fallback with bounded 60s timeout
+    api_key = (api_keys.get("openRouter") or "").strip()
     if not api_key:
         return {
-            "error": "OpenRouter/OpenAI API key not found in environment or database (api_keys.openRouter)",
-            "backend_used": "openrouter",
+            "error": "No intelligence-report backend is configured. Add an OpenRouter, Gemini, Claude, or OpenAI key in Settings.",
+            "backend_used": "none",
         }
 
-    client = OpenAI(base_url=OPENAI_BASE_URL, api_key=api_key)
+    client = OpenAI(base_url=OPENAI_BASE_URL, api_key=api_key, timeout=60.0)
     try:
         resp = client.chat.completions.create(
             model=MODEL,

@@ -12,6 +12,7 @@ const DataPreview = () => {
 
   const [identifiers, setIdentifiers] = useState([]);
   const [selectedIdentifier, setSelectedIdentifier] = useState("");
+  const [loadedIdentifier, setLoadedIdentifier] = useState("");
   const [osintData, setOsintData] = useState(null);
   const [correlationData, setCorrelationData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -56,6 +57,7 @@ const DataPreview = () => {
       }
       setOsintData(osintRes.ok ? osintJson : { error: osintJson.error || "No raw OSINT data" });
       setCorrelationData(corrRes.ok ? corrJson : { error: corrJson.error || "No correlation saved yet" });
+      setLoadedIdentifier(selectedIdentifier);
     } catch {
       setError("Server error while loading preview data");
     } finally {
@@ -119,7 +121,13 @@ const DataPreview = () => {
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={selectedIdentifier}
-                onChange={(e) => setSelectedIdentifier(e.target.value)}
+                onChange={(e) => {
+                  setSelectedIdentifier(e.target.value);
+                  setOsintData(null);
+                  setCorrelationData(null);
+                  setLoadedIdentifier("");
+                  setError("");
+                }}
                 className={`h-8 px-2.5 rounded-md border text-[12px] font-mono min-w-[220px] focus:outline-none ${inputCls}`}
               >
                 <option value="">Choose identifier...</option>
@@ -138,7 +146,19 @@ const DataPreview = () => {
               </button>
               {selectedIdentifier && (
                 <button
-                  onClick={() => navigate(`/node-visualization?seed=${encodeURIComponent(selectedIdentifier)}`)}
+                  onClick={() => {
+                    const entry = identifiers.find((x) => x.identifier === selectedIdentifier);
+                    const plats = entry?.platforms || [];
+                    if (plats.includes("Username Hunter")) {
+                      navigate(`/node-visualization?recon=username&target=${encodeURIComponent(selectedIdentifier)}`);
+                    } else if (plats.includes("Email Intel")) {
+                      navigate(`/node-visualization?recon=email&target=${encodeURIComponent(selectedIdentifier)}`);
+                    } else if (plats.includes("Domain Recon")) {
+                      navigate(`/node-visualization?recon=domain&target=${encodeURIComponent(selectedIdentifier)}`);
+                    } else {
+                      navigate(`/node-visualization?seed=${encodeURIComponent(selectedIdentifier)}`);
+                    }
+                  }}
                   className={`h-8 px-3 rounded-md border text-[12px] font-medium cursor-pointer transition ${secondaryBtnCls}`}
                 >
                   Open in Graph &rarr;
@@ -163,7 +183,7 @@ const DataPreview = () => {
                     <button onClick={() => copyJson("osint", osintData)} className={`h-7 px-2 rounded border text-[11px] cursor-pointer ${secondaryBtnCls}`}>
                       {copiedKey === "osint" ? "Copied" : "Copy"}
                     </button>
-                    <button onClick={() => downloadJson(`${selectedIdentifier}_osint.json`, osintData)} className={`h-7 px-2 rounded border text-[11px] cursor-pointer ${secondaryBtnCls}`}>
+                    <button onClick={() => downloadJson(`${loadedIdentifier || selectedIdentifier}_osint.json`, osintData)} className={`h-7 px-2 rounded border text-[11px] cursor-pointer ${secondaryBtnCls}`}>
                       JSON
                     </button>
                   </div>
@@ -183,7 +203,7 @@ const DataPreview = () => {
                     <button onClick={() => copyJson("corr", correlationData)} className={`h-7 px-2 rounded border text-[11px] cursor-pointer ${secondaryBtnCls}`}>
                       {copiedKey === "corr" ? "Copied" : "Copy"}
                     </button>
-                    <button onClick={() => downloadJson(`${selectedIdentifier}_correlation.json`, correlationData)} className={`h-7 px-2 rounded border text-[11px] cursor-pointer ${secondaryBtnCls}`}>
+                    <button onClick={() => downloadJson(`${loadedIdentifier || selectedIdentifier}_correlation.json`, correlationData)} className={`h-7 px-2 rounded border text-[11px] cursor-pointer ${secondaryBtnCls}`}>
                       JSON
                     </button>
                   </div>

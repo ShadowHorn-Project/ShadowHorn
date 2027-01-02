@@ -183,6 +183,19 @@ def _get_json_dict() -> dict:
     return body if isinstance(body, dict) else {}
 
 
+def _iso_timestamp(val) -> str:
+    """Normalize datetime or ISO string values to a sortable ISO-8601 string."""
+    if val is None:
+        return ""
+    if isinstance(val, datetime.datetime):
+        if val.tzinfo is not None:
+            val = val.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return val.isoformat()
+    if isinstance(val, str):
+        return val.strip()
+    return str(val)
+
+
 def _internal_error(context: str, exc: Exception, status: int = 500, include_status_field: bool = False):
     """Log the full exception server-side and return a sanitized error payload to clients."""
     logging.exception("%s failed: %s", context, exc)
@@ -995,6 +1008,7 @@ def api_status():
         "shodan": bool(keys.get("shodan")),
         "abuseIPDB": bool(keys.get("abuseIPDB")),
         "alienVaultOTX": bool(keys.get("alienVaultOTX")),
+        "abuseCH": bool(keys.get("abuseCH")),
     }
     # MongoDB ping
     mongo_ok = False
@@ -1141,18 +1155,20 @@ def api_profiles():
 
                 data = doc.get("data") or {}
 
-                def add_if_str(val):
-                    if isinstance(val, str) and val.strip():
-                        entry["usernames"].add(val.strip())
+                def add_if_handle(val):
+                    if isinstance(val, str):
+                        cleaned = val.strip()
+                        if cleaned and len(cleaned) <= 80 and "://" not in cleaned and "\n" not in cleaned:
+                            entry["usernames"].add(cleaned)
 
                 if isinstance(data, dict):
-                    # common username-like fields
-                    for key in ("login", "username", "screen_name", "handle", "name"):
+                    # common username-like fields (never search titles/snippets/URLs)
+                    for key in ("login", "username", "screen_name", "handle"):
                         v = data.get(key)
                         if isinstance(v, dict):
-                            add_if_str(v.get("login") or v.get("username") or v.get("screen_name") or v.get("handle") or v.get("name"))
+                            add_if_handle(v.get("login") or v.get("username") or v.get("screen_name") or v.get("handle"))
                         else:
-                            add_if_str(v)
+                            add_if_handle(v)
 
                     # lists of items or results
                     for arr_key in ("items", "results"):
@@ -1160,26 +1176,16 @@ def api_profiles():
                         if isinstance(arr, list):
                             for it in arr:
                                 if isinstance(it, dict):
-                                    for k in ("login", "username", "screen_name", "handle", "name", "title", "url"):
-                                        add_if_str(it.get(k))
-                                elif isinstance(it, str):
-                                    add_if_str(it)
+                                    for k in ("login", "username", "screen_name", "handle"):
+                                        add_if_handle(it.get(k))
+                                    plat = it.get("platform")
+                                    if isinstance(plat, str) and plat.strip():
+                                        entry["platforms"].add(plat.strip())
 
-                    # profile osint specific entries
-                    results = data.get("results")
-                    if isinstance(results, list):
-                        for r in results:
-                            if isinstance(r, dict):
-                                add_if_str(r.get("title") or r.get("url") or r.get("snippet"))
-                                plat = r.get("platform")
-                                if plat:
-                                    entry["platforms"].add(plat)
-
-                # update last_collected
-                cc = doc.get("collected_at")
-                if cc:
-                    if not entry["last_collected"] or cc > entry["last_collected"]:
-                        entry["last_collected"] = cc
+                # update last_collected using normalized ISO strings so datetime vs str never raises TypeError
+                cc_iso = _iso_timestamp(doc.get("collected_at"))
+                if cc_iso and (not entry["last_collected"] or cc_iso > entry["last_collected"]):
+                    entry["last_collected"] = cc_iso
 
         out = []
         for ident, info in profiles.items():
@@ -1307,9 +1313,9 @@ def list_identifiers():
                     if ident not in identifiers:
                         identifiers[ident] = {"platforms": [], "last_collected": None}
                     identifiers[ident]["platforms"].append(name)
-                    cc = doc.get("collected_at")
-                    if cc and (not identifiers[ident]["last_collected"] or cc > identifiers[ident]["last_collected"]):
-                        identifiers[ident]["last_collected"] = cc
+                    cc_iso = _iso_timestamp(doc.get("collected_at"))
+                    if cc_iso and (not identifiers[ident]["last_collected"] or cc_iso > identifiers[ident]["last_collected"]):
+                        identifiers[ident]["last_collected"] = cc_iso
             except Exception:
                 continue
 
@@ -2792,7 +2798,7 @@ def api_profiler_run():
 @require_auth
 def api_profiler_list():
     """Search and list saved Unified Target Profiles."""
-    q = (request.args.get("q") or "").strip().lower()
+    q = (request.args.get("q") or "").strip()
     limit = parse_int_param(request.args.get("limit"), default=40, min_val=1, max_val=100)
     proj = {
         "_id": 0,
@@ -2816,19 +2822,19 @@ def api_profiler_list():
         "graph.node_count": 1,
         "graph.edge_count": 1,
     }
-    docs = list(data_db["unified_profiles"].find({}, proj).sort("created_at", -1).limit(limit))
+    filt = {}
+    if q:
+        rx = {"$regex": re.escape(q[:120]), "$options": "i"}
+        filt["$or"] = [
+            {"target": rx},
+            {"target_type": rx},
+            {"secondary_hint": rx},
+            {"tags": rx},
+        ]
+    docs = list(data_db["unified_profiles"].find(filt, proj).sort("updated_at", -1).limit(limit))
     for d in docs:
         d["artifacts_count"] = len(d.pop("manual_artifacts", None) or [])
     docs.sort(key=lambda d: d.get("updated_at") or d.get("created_at") or "", reverse=True)
-    if q:
-        docs = [
-            d
-            for d in docs
-            if q in (d.get("target") or "").lower()
-            or q in (d.get("target_type") or "").lower()
-            or q in (d.get("secondary_hint") or "").lower()
-            or any(q in str(t).lower() for t in (d.get("tags") or []))
-        ]
     return jsonify({"profiles": docs}), 200
 
 
